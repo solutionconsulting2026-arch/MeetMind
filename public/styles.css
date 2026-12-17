@@ -95,3 +95,27 @@ dialog { border: 0; border-radius: 14px; padding: 0; width: min(640px, 92vw); bo
 .dlg pre { padding: 10px 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
 .dlg textarea { width: 100%; min-height: 140px; }
 @media (max-width: 860px) { body { grid-template-columns: 1fr; } .sidebar { height: auto; position: static; } main { padding: 24px; } .grid { grid-template-columns: 1fr; } .seg { grid-template-columns: 56px 1fr; } .seg .sp { grid-column: 2; } .seg .tx { grid-column: 2; } }
+
+/* ---- Accounts ---- */
+.whoami { display: flex; justify-content: space-between; align-items: center; font-size: 13px; margin-top: 4px; }
+.whoami a { color: #fff; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.link { text-decoration: none; display: block; }
+.login { position: fixed; inset: 0; background: var(--navy); display: grid; place-items: center; z-index: 50; }
+.login .card { width: 360px; display: flex; flex-direction: column; gap: 12px; }
+.brand.dark { color: var(--navy); }
+.field input, .field select { width: 100%; }
+.status.err, .err { color: var(--red); font-size: 13px; }
+.ok { color: var(--green); font-weight: 600; }
+.share { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 6px; margin-left: 10px; white-space: nowrap; font-size: 13px; cursor: pointer; }
+.team-new { display: grid; grid-template-columns: 1fr 1fr 140px auto; gap: 12px; align-items: end; margin: 18px 0 8px; }
+.users { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin-top: 12px; font-size: 14px; }
+.users th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); background: #fafbfc; }
+.users th, .users td { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.row-actions { white-space: nowrap; text-align: right; }
+.btn.sm { padding: 5px 9px; font-size: 12px; }
+.banner.cred { background: #ecfdf3; border-color: #abefc6; color: var(--ink); }
+pre.copy { user-select: all; }
+.card.narrow { max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+@media (max-width: 900px) { .team-new { grid-template-columns: 1fr; } .row-actions { white-space: normal; } }
+.field select { font: inherit; font-size: 15px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+[hidden] { display: none !important; }

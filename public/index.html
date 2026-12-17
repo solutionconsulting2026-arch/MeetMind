@@ -15,10 +15,26 @@
     <div class="side-foot">
       <button class="link" id="importBtn">Import file / transcript</button>
       <button class="link" id="connectBtn">Connect to Claude</button>
+      <a class="link" id="teamLink" href="#/team" hidden>Team &amp; users</a>
+      <div class="whoami" id="whoami" hidden>
+        <a href="#/account" id="meName"></a>
+        <button class="link" id="logoutBtn">Sign out</button>
+      </div>
     </div>
   </aside>
 
   <main id="main"></main>
+
+  <div class="login" id="login" hidden>
+    <form class="card" id="loginForm">
+      <div class="brand dark"><span class="dot"></span>MeetMind</div>
+      <p class="muted">Sign in to your team workspace.</p>
+      <label class="field"><span>Username</span><input id="lgUser" autocomplete="username" required autofocus /></label>
+      <label class="field"><span>Password</span><input id="lgPass" type="password" autocomplete="current-password" required /></label>
+      <button class="btn primary block" type="submit">Sign in</button>
+      <div class="status err" id="lgErr"></div>
+    </form>
+  </div>
 
   <template id="tpl-recorder">
     <section class="recorder">

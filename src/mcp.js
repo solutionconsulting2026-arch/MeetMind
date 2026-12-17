@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import * as meetings from "./meetings.js";
 import { config } from "./config.js";
+import { canView } from "./auth.js";
 
 const text = (t) => ({ content: [{ type: "text", text: t }] });
 const link = (m) => `${config.publicUrl}/#/m/${m.id}`;
@@ -13,7 +14,8 @@ function line(m) {
   return `- ${m.id} | ${m.title} | ${m.createdAt.slice(0, 16).replace("T", " ")} | ${meetings.fmtTime(m.durationSec)} | ${m.status}`;
 }
 
-function buildServer() {
+function buildServer(user) {
+  const visible = async () => (await meetings.list()).filter((m) => canView(user, m));
   const server = new McpServer({ name: "meetmind", version: "1.0.0" });
 
   server.registerTool(
@@ -24,7 +26,7 @@ function buildServer() {
       inputSchema: { query: z.string().optional(), limit: z.number().int().min(1).max(100).optional() },
     },
     async ({ query, limit = 20 }) => {
-      let all = await meetings.list();
+      let all = await visible();
       if (query) {
         const q = query.toLowerCase();
         all = all.filter((m) => `${m.title} ${JSON.stringify(m.summary || {})}`.toLowerCase().includes(q));
@@ -42,7 +44,7 @@ function buildServer() {
       inputSchema: {},
     },
     async () => {
-      const m = (await meetings.list()).find((x) => x.status === "ready");
+      const m = (await visible()).find((x) => x.status === "ready");
       if (!m) return text("No finished meetings yet.");
       const hint = m.summary
         ? ""
@@ -59,7 +61,8 @@ function buildServer() {
       inputSchema: { id: z.string(), include_transcript: z.boolean().optional() },
     },
     async ({ id, include_transcript = true }) => {
-      const m = await meetings.get(id);
+      const found = await meetings.get(id);
+      const m = found && canView(user, found) ? found : null;
       if (!m) return { ...text(`Meeting ${id} not found.`), isError: true };
       const md = include_transcript ? meetings.toMarkdown(m) : meetings.toMarkdown({ ...m, transcript: null });
       return text(`${md}\n\nStatus: ${m.status}${m.error ? ` (${m.error})` : ""}\nLink: ${link(m)}`);
@@ -76,7 +79,7 @@ function buildServer() {
     async ({ query, limit = 50 }) => {
       const q = query.toLowerCase();
       const hits = [];
-      for (const m of await meetings.list()) {
+      for (const m of await visible()) {
         for (const s of m.transcript?.segments || []) {
           if (s.text.toLowerCase().includes(q)) {
             hits.push(
@@ -100,7 +103,7 @@ function buildServer() {
     },
     async ({ owner, limit_meetings = 10 }) => {
       const rows = [];
-      for (const m of (await meetings.list()).filter((x) => x.summary).slice(0, limit_meetings)) {
+      for (const m of (await visible()).filter((x) => x.summary).slice(0, limit_meetings)) {
         for (const a of m.summary.action_items || []) {
           if (owner && !a.owner.toLowerCase().includes(owner.toLowerCase())) continue;
           rows.push(
@@ -117,7 +120,7 @@ function buildServer() {
 
 // Stateless Streamable HTTP: a fresh server + transport per request.
 export async function handleMcp(req, res) {
-  const server = buildServer();
+  const server = buildServer(req.user);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
     transport.close();

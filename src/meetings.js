@@ -49,13 +49,16 @@ export async function save(m) {
   return m;
 }
 
-export async function create({ title, source = "recording", hasVideo = false }) {
+export async function create({ title, source = "recording", hasVideo = false, owner }) {
   const now = new Date();
   const m = {
     id: `${now.toISOString().slice(0, 10)}-${crypto.randomBytes(4).toString("hex")}`,
     title:
       title?.trim() || `Meeting ${now.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })} UTC`,
     source,
+    ownerId: owner?.id || "admin",
+    ownerName: owner?.name || owner?.username || "Administrator",
+    shared: false,
     status: "recording", // recording -> transcribing -> summarizing -> ready | failed
     createdAt: now.toISOString(),
     durationSec: 0,
@@ -82,10 +85,9 @@ export async function list() {
 }
 
 // Store one recorder chunk. Idempotent: a retried upload overwrites the same object.
-export async function appendChunk(id, kind, seq, buf) {
+export async function appendChunk(m, kind, seq, buf) {
+  const id = m.id;
   if (!Number.isInteger(seq) || seq < 0 || seq > 999999) throw Object.assign(new Error("bad chunk number"), { status: 400 });
-  const m = await get(id);
-  if (!m) throw Object.assign(new Error("meeting not found"), { status: 404 });
   if (m.status !== "recording") throw Object.assign(new Error("meeting is not recording"), { status: 409 });
   await storage.putBuffer(chunkKey(id, kind, seq), buf, MEDIA[kind].type);
   // Heartbeat about once a minute so interrupted recordings can be detected.

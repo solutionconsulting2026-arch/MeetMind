@@ -13,10 +13,32 @@ const api = async (url, opts = {}) => {
     headers: opts.body && !(opts.body instanceof Blob) ? { "Content-Type": "application/json", ...opts.headers } : opts.headers,
     body: opts.body && !(opts.body instanceof Blob) && typeof opts.body !== "string" ? JSON.stringify(opts.body) : opts.body,
   });
+  if (r.status === 401 && url !== "/auth/login") showLogin();
   if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || r.statusText), { status: r.status });
   return r.status === 204 ? null : r.json();
 };
 let CONFIG = {};
+let ME = null;
+const isAdmin = () => ME?.role === "admin";
+const canEdit = (m) => isAdmin() || m.ownerId === ME?.id;
+
+function showLogin() {
+  $("#login").hidden = false;
+  $("#lgUser").focus();
+}
+$("#loginForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("#lgErr").textContent = "";
+  try {
+    await api("/auth/login", { method: "POST", body: { username: $("#lgUser").value, password: $("#lgPass").value } });
+    location.reload();
+  } catch (err) { $("#lgErr").textContent = err.message; }
+};
+$("#logoutBtn").onclick = async () => {
+  await api("/auth/logout", { method: "POST" }).catch(() => {});
+  location.hash = "#/";
+  location.reload();
+};
 let meetingsCache = [];
 let recorder = null; // active Recorder
 
@@ -237,15 +259,17 @@ async function renderMeeting(id) {
   main.innerHTML = `
     <div class="head">
       <div>
-        <h1 contenteditable="true" spellcheck="false" id="title">${esc(m.title)}</h1>
-        <div class="muted">${new Date(m.createdAt).toLocaleString()} · ${fmt(m.durationSec)} · <span class="pill ${m.status}">${m.status}</span></div>
+        <h1 contenteditable="${canEdit(m)}" spellcheck="false" id="title">${esc(m.title)}</h1>
+        <div class="muted">${new Date(m.createdAt).toLocaleString()} · ${fmt(m.durationSec)} · <span class="pill ${m.status}">${m.status}</span>
+          · ${esc(m.ownerName || "Administrator")}${m.ownerId === ME?.id ? " (you)" : ""}
+          ${canEdit(m) ? `<label class="share"><input type="checkbox" id="shareTgl" ${m.shared ? "checked" : ""}/> Shared with team</label>` : m.shared ? ` · <span class="pill">shared</span>` : ""}</div>
       </div>
       <div class="actions">
         <button class="btn" id="copyClaude" ${m.transcript ? "" : "disabled"}>Copy for Claude</button>
         <button class="btn" id="openClaude" ${m.transcript ? "" : "disabled"}>Open in Claude</button>
         <a class="btn" href="/api/meetings/${m.id}/export.md" ${m.transcript ? "" : "hidden"}>Export .md</a>
-        <button class="btn" id="reprocess" ${busy ? "disabled" : ""}>Re-run</button>
-        <button class="btn danger" id="del">Delete</button>
+        ${canEdit(m) ? `<button class="btn" id="reprocess" ${busy ? "disabled" : ""}>Re-run</button>
+        <button class="btn danger" id="del">Delete</button>` : ""}
       </div>
     </div>
     ${busy ? `<div class="banner">${m.status === "recording" ? "Recording in progress…" : m.status === "transcribing" ? "Transcribing audio…" : "Claude is writing the notes…"}</div>` : ""}
@@ -304,8 +328,14 @@ async function renderMeeting(id) {
     }
   };
 
+  const share = $("#shareTgl");
+  if (share) share.onchange = async () => {
+    await api(`/meetings/${m.id}`, { method: "PATCH", body: { shared: share.checked } });
+    refreshList();
+  };
+
   // Speaker rename
-  main.querySelectorAll("[data-speaker]").forEach((el) => (el.onclick = async () => {
+  if (canEdit(m)) main.querySelectorAll("[data-speaker]").forEach((el) => (el.onclick = async () => {
     const name = prompt(`Name for ${el.dataset.speaker}`, el.dataset.name || "");
     if (name == null) return;
     await api(`/meetings/${m.id}`, { method: "PATCH", body: { speakers: { [el.dataset.speaker]: name } } });
@@ -333,12 +363,12 @@ async function renderMeeting(id) {
     }
     window.open(`https://claude.ai/new?q=${encodeURIComponent(brief)}`, "_blank");
   };
-  $("#reprocess").onclick = async () => {
+  if ($("#reprocess")) $("#reprocess").onclick = async () => {
     const step = m.transcript && confirm("Keep the transcript and only regenerate Claude's notes?\n(Cancel = re-transcribe from audio)") ? "summary" : "all";
     await api(`/meetings/${m.id}/reprocess`, { method: "POST", body: { step } });
     renderMeeting(m.id);
   };
-  $("#del").onclick = async () => {
+  if ($("#del")) $("#del").onclick = async () => {
     if (!confirm(`Delete "${m.title}" and its recording?`)) return;
     await api(`/meetings/${m.id}`, { method: "DELETE" });
     await refreshList();
@@ -417,6 +447,7 @@ function drawList() {
     .map((m) => `<a class="item ${m.id === current ? "active" : ""}" href="#/m/${m.id}">
       <div class="t">${esc(m.title)}</div>
       <div class="m">${new Date(m.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })} · ${fmt(m.durationSec)}
+      ${m.ownerId !== ME?.id ? `· ${esc((m.ownerName || "").split(" ")[0])}` : m.shared ? "· shared" : ""}
       ${m.status !== "ready" ? `<span class="pill ${m.status}">${m.status}</span>` : ""}</div></a>`)
     .join("") || `<p class="muted" style="padding:10px;font-size:13px">No meetings yet.</p>`;
 }
@@ -426,9 +457,16 @@ function dialog(html) {
   $("#dlg").showModal();
 }
 
-$("#connectBtn").onclick = () => {
-  const url = CONFIG.mcpUrl;
-  dialog(`<h1>Send meetings to Claude</h1>
+$("#connectBtn").onclick = () => connectDialog();
+function connectDialog(url) {
+  const personal = url
+    ? `<p class="ok">Your personal connector link — copy it now, it is shown only once:</p><pre class="copy">${esc(url)}</pre>`
+    : ME?.builtIn
+      ? `<p class="muted">The built-in admin account uses the <code>MCP_TOKEN</code> setting: <code>${esc(CONFIG.mcpUrl.replace("<your-token>", "MCP_TOKEN"))}</code></p>`
+      : `<p><button class="btn primary" id="mkConn">${ME?.hasConnector ? "Create a new link (old one stops working)" : "Create my connector link"}</button></p>
+         <p class="muted">Claude only sees meetings you can see: your own and those shared with the team.</p>`;
+  url = url || CONFIG.mcpUrl;
+  dialog(`<h1>Send meetings to Claude</h1>${personal}
     <p class="muted">MeetMind runs an MCP server. Connect it once and Claude can pull every meeting's notes and transcript on request — e.g. “summarise my latest meeting” or “what did I promise the client last week?”.</p>
     <h2>Claude.ai / Claude Desktop</h2>
     <p>Settings → Connectors → <b>Add custom connector</b>, URL:</p><pre>${esc(url)}</pre>
@@ -437,7 +475,108 @@ $("#connectBtn").onclick = () => {
     <h2>Tools exposed</h2>
     <p class="muted"><code>get_latest_meeting</code> · <code>list_meetings</code> · <code>get_meeting</code> · <code>search_transcripts</code> · <code>list_action_items</code></p>
     <p class="muted">The server must be reachable from the internet for claude.ai (set PUBLIC_URL; use a tunnel such as Cloudflare Tunnel or ngrok when running locally). ${CONFIG.webhooks ? `${CONFIG.webhooks} webhook(s) also receive every finished meeting.` : "Add WEBHOOK_URLS to also push every finished meeting to Slack, Teams, Zapier or n8n."}</p>`);
-};
+  const mk = $("#mkConn");
+  if (mk) mk.onclick = async () => {
+    const r = await api("/me/connector", { method: "POST" });
+    ME.hasConnector = true;
+    connectDialog(r.url);
+  };
+}
+
+// ---- Team admin ------------------------------------------------------------
+async function renderTeam(flash = "") {
+  if (!isAdmin()) { main.innerHTML = `<p class="empty">Admins only.</p>`; return; }
+  const users = await api("/admin/users");
+  main.innerHTML = `
+    <div class="head"><div><h1>Team &amp; users</h1>
+      <div class="muted">Create an account for each teammate, then send them the app link, their username and the temporary password. They choose their own password at first sign-in.</div></div></div>
+    ${flash}
+    <form class="card team-new" id="newUser">
+      <label class="field"><span>Full name</span><input id="nuName" placeholder="Priya Sharma" required /></label>
+      <label class="field"><span>Username</span><input id="nuUser" placeholder="priya" required /></label>
+      <label class="field"><span>Role</span><select id="nuRole"><option value="member">Member</option><option value="admin">Admin</option></select></label>
+      <button class="btn primary" type="submit">Create user</button>
+    </form>
+    <div class="status err" id="teamErr"></div>
+    <table class="users">
+      <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th>Claude</th><th></th></tr></thead>
+      <tbody>
+        <tr><td>Administrator</td><td>admin</td><td>admin</td><td><span class="pill ready">built-in</span></td><td>MCP_TOKEN</td><td class="muted">Password = APP_PASSWORD</td></tr>
+        ${users.map((u) => `<tr data-id="${u.id}">
+          <td>${esc(u.name)}${u.id === ME.id ? " (you)" : ""}</td><td>${esc(u.username)}</td><td>${u.role}</td>
+          <td>${u.disabled ? `<span class="pill failed">disabled</span>` : u.mustChangePassword ? `<span class="pill recording">invited</span>` : `<span class="pill ready">active</span>`}</td>
+          <td>${u.hasConnector ? "connected" : "—"}</td>
+          <td class="row-actions">
+            <button class="btn sm" data-a="reset">Reset password</button>
+            <button class="btn sm" data-a="role">${u.role === "admin" ? "Make member" : "Make admin"}</button>
+            <button class="btn sm" data-a="toggle">${u.disabled ? "Enable" : "Disable"}</button>
+            <button class="btn sm danger" data-a="delete">Delete</button>
+          </td></tr>`).join("")}
+      </tbody>
+    </table>`;
+  const fail = (e) => ($("#teamErr").textContent = e.message);
+  const credBox = (title, u, pw) => `<div class="banner cred"><b>${title}</b> Share these with ${esc(u.name)} — the password is shown only once.
+    <pre class="copy">App:      ${esc(location.origin)}
+Username: ${esc(u.username)}
+Password: ${esc(pw)}</pre></div>`;
+  $("#newUser").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api("/admin/users", { method: "POST", body: { name: $("#nuName").value, username: $("#nuUser").value, role: $("#nuRole").value } });
+      renderTeam(credBox("User created.", r.user, r.password));
+    } catch (err) { fail(err); }
+  };
+  main.querySelectorAll("tr[data-id] button").forEach((b) => (b.onclick = async () => {
+    const id = b.closest("tr").dataset.id;
+    const u = users.find((x) => x.id === id);
+    try {
+      if (b.dataset.a === "reset") {
+        if (!confirm(`Reset ${u.name}'s password? They will be signed out.`)) return;
+        const r = await api(`/admin/users/${id}`, { method: "PATCH", body: { resetPassword: true } });
+        return renderTeam(credBox("Password reset.", r.user, r.password));
+      }
+      if (b.dataset.a === "role") await api(`/admin/users/${id}`, { method: "PATCH", body: { role: u.role === "admin" ? "member" : "admin" } });
+      if (b.dataset.a === "toggle") await api(`/admin/users/${id}`, { method: "PATCH", body: { disabled: !u.disabled } });
+      if (b.dataset.a === "delete") {
+        if (!confirm(`Delete ${u.name}'s account? Their meetings stay and remain visible to admins.`)) return;
+        await api(`/admin/users/${id}`, { method: "DELETE" });
+      }
+      renderTeam();
+    } catch (err) { fail(err); }
+  }));
+}
+
+// ---- My account ------------------------------------------------------------
+function renderAccount() {
+  main.innerHTML = `
+    <div class="head"><div><h1>My account</h1><div class="muted">${esc(ME.name)} · ${esc(ME.username)} · ${ME.role}</div></div></div>
+    ${ME.mustChangePassword ? `<div class="banner">Welcome! Please choose your own password to finish setting up your account.</div>` : ""}
+    ${ME.builtIn ? `<div class="card"><p>This is the built-in admin account. Its password is the <code>APP_PASSWORD</code> setting in Vercel; change it there.</p>
+      <p><a href="#/team">Manage team users →</a></p></div>` : `
+    <form class="card narrow" id="pwForm">
+      <h2 style="margin-top:0">Change password</h2>
+      <label class="field"><span>Current password</span><input type="password" id="pwCur" autocomplete="current-password" required /></label>
+      <label class="field"><span>New password (8+ characters)</span><input type="password" id="pwNew" autocomplete="new-password" minlength="8" required /></label>
+      <label class="field"><span>Repeat new password</span><input type="password" id="pwNew2" autocomplete="new-password" minlength="8" required /></label>
+      <button class="btn primary" type="submit">Save password</button>
+      <div class="status" id="pwStatus"></div>
+    </form>`}
+    <h2>Claude connector</h2>
+    <p class="muted">Connect Claude to your meetings.</p>
+    <button class="btn" id="accConn">Connect to Claude</button>`;
+  $("#accConn").onclick = () => connectDialog();
+  const f = $("#pwForm");
+  if (f) f.onsubmit = async (e) => {
+    e.preventDefault();
+    if ($("#pwNew").value !== $("#pwNew2").value) return ($("#pwStatus").textContent = "The new passwords don't match.");
+    try {
+      const r = await api("/me/password", { method: "POST", body: { current: $("#pwCur").value, next: $("#pwNew").value } });
+      ME = r.user;
+      $("#pwStatus").textContent = "Password saved ✓";
+      setTimeout(() => (location.hash = "#/"), 800);
+    } catch (err) { $("#pwStatus").textContent = err.message; }
+  };
+}
 
 $("#importBtn").onclick = () => {
   dialog(`<h1>Import</h1>
@@ -469,12 +608,24 @@ $("#search").oninput = drawList;
 
 function route() {
   const [, page, id] = location.hash.split("/");
+  if (ME?.mustChangePassword && page !== "account") { location.hash = "#/account"; return; }
   if (page === "m" && id) renderMeeting(id);
+  else if (page === "team") renderTeam();
+  else if (page === "account") renderAccount();
   else renderRecorder();
   drawList();
 }
 window.addEventListener("hashchange", route);
 
+const me = await api("/me").catch(() => null); // on 401 the login screen is shown
+if (me) await boot(me);
+
+async function boot(me) {
+ME = me.user;
+$("#whoami").hidden = !me.authEnabled;
+$("#meName").textContent = `${ME.name || ME.username}${ME.role === "admin" ? " · admin" : ""}`;
+$("#teamLink").hidden = !isAdmin();
 CONFIG = await api("/config");
 await refreshList();
 route();
+}

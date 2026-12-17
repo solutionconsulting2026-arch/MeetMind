@@ -1,5 +1,4 @@
 import express from "express";
-import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { waitUntil } from "@vercel/functions";
@@ -9,56 +8,96 @@ import { processMeeting } from "./src/pipeline.js";
 import { parseTranscript } from "./src/transcribe.js";
 import { ask } from "./src/claude.js";
 import { handleMcp } from "./src/mcp.js";
+import * as auth from "./src/auth.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.disable("x-powered-by");
 
-const safeEqual = (a, b) => {
-  const x = Buffer.from(String(a));
-  const y = Buffer.from(String(b));
-  return x.length === y.length && crypto.timingSafeEqual(x, y);
-};
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
-// ---- MCP connector for Claude (token-protected) ---------------------------
-const mcpAuth = (req, res, next) => {
-  if (!config.mcpToken) return next();
+// ---- MCP connector for Claude (per-user tokens) --------------------------
+const mcpAuth = wrap(async (req, res, next) => {
   const bearer = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
-  const token = req.params.token || bearer || req.query.token;
-  if (token && safeEqual(token, config.mcpToken)) return next();
+  req.user = await auth.userFromConnectorToken(req.params.token || bearer || req.query.token);
+  if (req.user) return next();
   res.status(401).json({ error: "invalid MCP token" });
-};
+});
 const mcpRoute = [express.json({ limit: "4mb" }), mcpAuth, wrap(handleMcp)];
 const mcpNoGet = (_req, res) => res.status(405).set("Allow", "POST").end();
 app.post("/mcp", ...mcpRoute);
 app.post("/mcp/:token", ...mcpRoute);
 app.all(["/mcp", "/mcp/:token"], mcpNoGet);
 
-// ---- Web app auth (single-user password) ----------------------------------
-app.use((req, res, next) => {
-  if (!config.appPassword) return next();
-  const [scheme, value] = (req.headers.authorization || "").split(" ");
-  if (scheme === "Basic" && value) {
-    const pass = Buffer.from(value, "base64").toString().split(":").slice(1).join(":");
-    if (safeEqual(pass, config.appPassword)) return next();
-  }
-  res.set("WWW-Authenticate", 'Basic realm="MeetMind"').status(401).send("Authentication required");
-});
-
+// The web app shell is public (it holds no data); every API call needs a session.
 app.use(express.static(path.join(here, "public")));
 
 // ---- API ------------------------------------------------------------------
 const api = express.Router();
 api.use(express.json({ limit: "10mb" }));
 
-const load = wrap(async (req, res, next) => {
-  req.meeting = await meetings.get(req.params.id);
-  if (!req.meeting) return res.status(404).json({ error: "meeting not found" });
-  next();
+// ---- Sign-in ---------------------------------------------------------------
+api.post(
+  "/auth/login",
+  wrap(async (req, res) => {
+    const user = await auth.login(req.body?.username, req.body?.password);
+    if (!user) return res.status(401).json({ error: "Wrong username or password" });
+    auth.setSession(res, user);
+    res.json({ user: auth.publicUser(user) });
+  }),
+);
+api.post("/auth/logout", (_req, res) => {
+  auth.clearSession(res);
+  res.status(204).end();
 });
+
+api.use(auth.requireUser);
+
+api.get("/me", (req, res) => res.json({ user: auth.publicUser(req.user), authEnabled: auth.authEnabled }));
+api.post(
+  "/me/password",
+  wrap(async (req, res) => {
+    const u = await auth.changeOwnPassword(req.user, req.body?.current, req.body?.next);
+    auth.setSession(res, u);
+    res.json({ user: auth.publicUser(u) });
+  }),
+);
+api.post(
+  "/me/connector",
+  wrap(async (req, res) => {
+    const token = await auth.rotateConnector(req.user);
+    res.json({ url: `${config.publicUrl}/mcp/${token}` });
+  }),
+);
+
+// ---- Team admin ------------------------------------------------------------
+const admin = express.Router();
+admin.use(auth.requireAdmin);
+admin.get("/users", wrap(async (_req, res) => res.json((await auth.loadUsers()).map(auth.publicUser))));
+admin.post("/users", wrap(async (req, res) => res.status(201).json(await auth.createUser(req.body || {}))));
+admin.patch("/users/:id", wrap(async (req, res) => res.json(await auth.updateUser(req.params.id, req.body || {}, req.user))));
+admin.delete(
+  "/users/:id",
+  wrap(async (req, res) => {
+    await auth.deleteUser(req.params.id, req.user);
+    res.status(204).end();
+  }),
+);
+api.use("/admin", admin);
+
+// ---- Meetings --------------------------------------------------------------
+const loader = (check) =>
+  wrap(async (req, res, next) => {
+    req.meeting = await meetings.get(req.params.id);
+    if (!req.meeting || !auth.canView(req.user, req.meeting)) return res.status(404).json({ error: "meeting not found" });
+    if (check === "edit" && !auth.canEdit(req.user, req.meeting))
+      return res.status(403).json({ error: "Only the owner or an admin can change this meeting" });
+    next();
+  });
+const load = loader("view");
+const loadEdit = loader("edit");
 
 api.get("/config", (_req, res) =>
   res.json({
@@ -70,14 +109,14 @@ api.get("/config", (_req, res) =>
     model: config.claude.model,
     storage: config.storage.driver,
     webhooks: config.webhooks.length,
-    mcpUrl: `${config.publicUrl}/mcp${config.mcpToken ? "/<MCP_TOKEN>" : ""}`,
+    mcpUrl: `${config.publicUrl}/mcp/<your-token>`,
   }),
 );
 
 api.get(
   "/meetings",
-  wrap(async (_req, res) => {
-    const all = await meetings.list();
+  wrap(async (req, res) => {
+    const all = (await meetings.list()).filter((m) => auth.canView(req.user, m));
     // Serverless has no startup hook: sweep for interrupted recordings here.
     if (isServerless && all.some((m) => m.status === "recording"))
       waitUntil(meetings.recoverInterrupted((id) => processMeeting(id)).catch((e) => console.error("[recover]", e)));
@@ -88,7 +127,7 @@ api.get(
 api.post(
   "/meetings",
   wrap(async (req, res) => {
-    const m = await meetings.create({ title: req.body?.title, hasVideo: Boolean(req.body?.hasVideo) });
+    const m = await meetings.create({ title: req.body?.title, hasVideo: Boolean(req.body?.hasVideo), owner: req.user });
     res.status(201).json(meetings.view(m));
   }),
 );
@@ -96,20 +135,21 @@ api.post(
 api.put(
   "/meetings/:id/chunks/:kind/:seq",
   express.raw({ type: () => true, limit: "100mb" }),
+  loadEdit,
   wrap(async (req, res) => {
-    const { id, kind } = req.params;
+    const { kind } = req.params;
     if (!meetings.MEDIA[kind]) return res.status(400).json({ error: "kind must be audio or video" });
     try {
-      res.json(await meetings.appendChunk(id, kind, Number(req.params.seq), req.body));
+      res.json(await meetings.appendChunk(req.meeting, kind, Number(req.params.seq), req.body));
     } catch (e) {
-      res.status(e.status || 500).json({ error: e.message, expected: e.expected });
+      res.status(e.status || 500).json({ error: e.message });
     }
   }),
 );
 
 api.post(
   "/meetings/:id/finish",
-  load,
+  loadEdit,
   wrap(async (req, res) => {
     if (req.meeting.status !== "recording") return res.json(meetings.view(req.meeting));
     const m = await meetings.commit(req.params.id, { durationSec: Number(req.body?.durationSec) || 0 });
@@ -124,9 +164,10 @@ api.get("/meetings/:id", load, (req, res) => res.json(meetings.view(req.meeting,
 
 api.patch(
   "/meetings/:id",
-  load,
+  loadEdit,
   wrap(async (req, res) => {
     const m = req.meeting;
+    if (typeof req.body.shared === "boolean") m.shared = req.body.shared;
     if (typeof req.body.title === "string" && req.body.title.trim()) {
       m.title = req.body.title.trim();
       m.autoTitle = false;
@@ -144,7 +185,7 @@ api.patch(
 
 api.delete(
   "/meetings/:id",
-  load,
+  loadEdit,
   wrap(async (req, res) => {
     await meetings.remove(req.params.id);
     res.status(204).end();
@@ -153,7 +194,7 @@ api.delete(
 
 api.post(
   "/meetings/:id/reprocess",
-  load,
+  loadEdit,
   wrap(async (req, res) => {
     const m = req.meeting;
     const summaryOnly = req.body?.step === "summary" && m.transcript;
@@ -209,7 +250,7 @@ api.post(
             "Files over 4.4 MB can't be uploaded to this deployment. Import the transcript (.vtt/.srt) instead, or run MeetMind on a server for large files.",
         });
     const kind = String(req.headers["content-type"] || "").startsWith("video/") ? "video" : "audio";
-    const m = await meetings.create({ title: req.query.title || "Imported recording", source: "upload" });
+    const m = await meetings.create({ title: req.query.title || "Imported recording", source: "upload", owner: req.user });
     await meetings.writeUpload(m.id, kind, req);
     const ready = await meetings.get(m.id);
     ready.status = "transcribing";
@@ -224,7 +265,7 @@ api.post(
   wrap(async (req, res) => {
     const text = String(req.body?.text || "");
     if (!text.trim()) return res.status(400).json({ error: "text is required" });
-    const m = await meetings.create({ title: req.body.title || "Imported transcript", source: "transcript" });
+    const m = await meetings.create({ title: req.body.title || "Imported transcript", source: "transcript", owner: req.user });
     m.transcript = parseTranscript(text);
     m.durationSec = Math.round(m.transcript.segments.at(-1)?.end || 0);
     m.status = "summarizing";

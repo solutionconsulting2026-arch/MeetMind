@@ -69,6 +69,15 @@ On Vercel, imported files are limited to 4.4 MB per upload. Live recordings are 
 
 > Recording people may require their consent. Announce that the meeting is recorded.
 
+## Team accounts
+
+Set `APP_PASSWORD` to turn on sign-in. The built-in **admin** account signs in with username `admin` and that password, so it can never be locked out.
+
+- **Team & users** (admins): create a user (name, username, role). A temporary password is shown once; the user must choose their own at first sign-in. Admins can reset passwords, disable or enable accounts, promote or demote, and delete.
+- **Who sees what**: members see their own meetings plus any meeting shared with the team ("Shared with team" toggle on the meeting). Only the owner or an admin can edit, re-run or delete. Admins see everything.
+- **Claude connector**: each user creates a personal connector link under *Connect to Claude*; Claude then sees only that user's meetings. The `MCP_TOKEN` link acts as the admin.
+- Passwords are stored as scrypt hashes and connector tokens as SHA-256 hashes (`users/users.json` in storage). Sessions are signed cookies (30 days); set `SESSION_SECRET` to rotate them independently.
+
 ## Connect to Claude
 
 The app runs an MCP server at `PUBLIC_URL/mcp/<MCP_TOKEN>`.
