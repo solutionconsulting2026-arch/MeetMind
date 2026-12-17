@@ -247,7 +247,8 @@ function renderRecorder() {
   };
 }
 
-const segText = (m, s) => (s.speaker ? (m.summary?.speakers?.find((x) => x.label === s.speaker)?.name || s.speaker) : "");
+const spName = (m, label) => m.speakerNames?.[label] || m.summary?.speakers?.find((x) => x.label === label)?.name || label;
+const segText = (m, s) => (s.speaker ? spName(m, s.speaker) : "");
 
 async function renderMeeting(id) {
   let m;
@@ -272,6 +273,10 @@ async function renderMeeting(id) {
         <button class="btn danger" id="del">Delete</button>` : ""}
       </div>
     </div>
+    ${m.calendar ? `<div class="cal">${m.calendar.platform ? `<span class="pill plat">${esc(m.calendar.platform)}</span>` : ""}
+      ${m.calendar.organizer ? `Organizer <b>${esc(m.calendar.organizer)}</b>` : ""}
+      ${m.calendar.attendees?.length ? ` · ${m.calendar.attendees.length} attendee${m.calendar.attendees.length > 1 ? "s" : ""}: <span class="muted">${esc(m.calendar.attendees.slice(0, 8).join(", "))}${m.calendar.attendees.length > 8 ? "…" : ""}</span>` : ""}
+      ${m.calendar.joinUrl ? ` · <a href="${esc(m.calendar.joinUrl)}" target="_blank" rel="noopener">Join link</a>` : ""}</div>` : ""}
     ${busy ? `<div class="banner">${m.status === "recording" ? "Recording in progress…" : m.status === "transcribing" ? "Transcribing audio…" : "Claude is writing the notes…"}</div>` : ""}
     ${m.status === "failed" ? `<div class="banner err">${esc(m.error)}</div>` : ""}
     <div class="player">${media}</div>
@@ -280,7 +285,7 @@ async function renderMeeting(id) {
       <button class="tab" data-p="transcript">Transcript${m.transcript ? ` (${m.transcript.segments.length})` : ""}</button>
       <button class="tab" data-p="ask">Ask Claude</button>
     </div>
-    <div class="pane" id="p-notes">${notesHtml(m)}</div>
+    <div class="pane" id="p-notes"><div class="card ai-box" id="aiBox"></div>${notesHtml(m)}</div>
     <div class="pane" id="p-transcript" hidden>
       <input class="search" id="tq" placeholder="Search transcript…" style="width:100%;margin:14px 0;background:#fff;color:inherit;border-color:var(--line)" />
       <div id="segs"></div>
@@ -298,6 +303,8 @@ async function renderMeeting(id) {
   const player = $("#player");
   const seek = (sec) => { if (player) { player.currentTime = sec; player.play(); } };
   main.querySelectorAll("[data-seek]").forEach((el) => (el.onclick = () => seek(Number(el.dataset.seek))));
+
+  actionItemsUI($("#aiBox"), m, canEdit(m), refreshActionsBadge);
 
   // Transcript with search + follow-along highlight
   const drawSegs = (q = "") => {
@@ -408,21 +415,75 @@ async function renderMeeting(id) {
   if (busy) setTimeout(() => location.hash === `#/m/${id}` && renderMeeting(id).then(refreshList), 4000);
 }
 
+function speakersCard(m) {
+  const labels = [...new Set((m.transcript?.segments || []).map((x) => x.speaker).filter(Boolean))];
+  if (!labels.length) return "";
+  return `<div class="card" style="margin-top:16px"><h2>Speakers <span class="muted" style="text-transform:none;letter-spacing:0">(click to rename)</span></h2>
+    <ul class="clean">${labels.map((l) => `<li><span class="topic" data-speaker="${esc(l)}" data-name="${esc(m.speakerNames?.[l] || "")}">${esc(spName(m, l))}</span>${spName(m, l) !== l ? ` <span class="muted">(${esc(l)})</span>` : ""}</li>`).join("")}</ul></div>`;
+}
+
+// Editable action items (checkbox, inline edit, add, delete) — saved with PATCH.
+function actionItemsUI(box, m, editable, onChange) {
+  let items = m.actionItems || (m.summary?.action_items || []).map((a, i) => ({ id: `c${i}`, text: a.task, owner: a.owner, due: a.due, done: false, source: "claude" }));
+  const save = async () => {
+    const r = await api(`/meetings/${m.id}`, { method: "PATCH", body: { actionItems: items } });
+    m.actionItems = items = r.actionItems;
+    draw();
+    onChange?.();
+  };
+  const owners = () => [...new Set((m.transcript?.segments || []).map((x) => spName(m, x.speaker)).filter(Boolean))];
+  const draw = () => {
+    const open = items.filter((a) => !a.done).length;
+    box.innerHTML = `<h2>Action items <span class="muted" style="text-transform:none;letter-spacing:0">${items.length ? `${open} open of ${items.length}` : ""}</span></h2>
+      ${items.length ? "" : `<p class="muted">${m.transcript ? "None found yet — add one below." : "Action items appear here after transcription."}</p>`}
+      ${items.map((a) => `<div class="ai ${a.done ? "done" : ""}" data-id="${a.id}">
+        <input type="checkbox" ${a.done ? "checked" : ""} ${editable ? "" : "disabled"} />
+        <div class="ai-t"><span class="txt" ${editable ? 'contenteditable="true"' : ""}>${esc(a.text)}</span>
+          <div class="d">${a.owner ? `<b class="own" ${editable ? 'contenteditable="true"' : ""}>${esc(a.owner)}</b>` : editable ? `<b class="own muted" contenteditable="true" data-ph="1">+ owner</b>` : "Unassigned"}
+          ${a.due ? ` · due ${esc(a.due)}` : ""}${a.at != null ? ` · <span class="topic" data-seek="${a.at}">${fmt(a.at)}</span>` : ""}
+          ${a.source === "auto" ? ` · <span class="muted" title="Found automatically in the transcript — edit or delete freely">auto</span>` : ""}</div></div>
+        ${editable ? `<button class="x" title="Delete">×</button>` : ""}</div>`).join("")}
+      ${editable && m.transcript ? `<form class="ai-add"><input placeholder="Add an action item…" /><input class="own-in" placeholder="Owner" list="ownerList" /><datalist id="ownerList">${owners().map((o) => `<option value="${esc(o)}">`).join("")}</datalist><button class="btn sm">Add</button></form>` : ""}`;
+    box.querySelectorAll(".ai").forEach((row) => {
+      const a = items.find((x) => x.id === row.dataset.id);
+      row.querySelector("input").onchange = (e) => { a.done = e.target.checked; save(); };
+      if (editable) {
+        const txt = row.querySelector(".txt");
+        txt.onkeydown = (e) => e.key === "Enter" && (e.preventDefault(), txt.blur());
+        txt.onblur = () => { const v = txt.textContent.trim(); if (v && v !== a.text) { a.text = v; a.source = "manual"; save(); } };
+        const own = row.querySelector(".own");
+        own.onfocus = () => { if (own.dataset.ph) own.textContent = ""; };
+        own.onkeydown = (e) => e.key === "Enter" && (e.preventDefault(), own.blur());
+        own.onblur = () => { const v = own.textContent.trim(); if (v !== (a.owner || "")) { a.owner = v; save(); } else draw(); };
+        row.querySelector(".x").onclick = () => { items = items.filter((x) => x !== a); save(); };
+      }
+      row.querySelectorAll("[data-seek]").forEach((el) => (el.onclick = () => { const p = $("#player"); if (p) { p.currentTime = Number(el.dataset.seek); p.play(); } }));
+    });
+    const add = box.querySelector(".ai-add");
+    if (add) add.onsubmit = (e) => {
+      e.preventDefault();
+      const [t, o] = add.querySelectorAll("input");
+      if (!t.value.trim()) return;
+      items = [...items, { id: `n${Date.now()}`, text: t.value.trim(), owner: o.value.trim(), due: "", done: false, source: "manual" }];
+      save();
+    };
+  };
+  draw();
+}
+
 function notesHtml(m) {
   const s = m.summary;
   if (!s) {
     if (m.transcript && !CONFIG.claude) return `<div class="empty"><p><b>Transcript ready.</b> Get the notes from Claude on your own Claude plan — no API key needed:</p>
       <ul class="clean"><li><b>Open in Claude</b> — starts a chat with this transcript and asks for notes.</li>
       <li><b>Copy for Claude</b> — copies the full transcript to paste into any Claude chat.</li>
-      <li><b>Connect to Claude</b> (sidebar) — then just ask Claude “summarise my latest meeting”.</li></ul></div>`;
+      <li><b>Connect to Claude</b> (sidebar) — then just ask Claude “summarise my latest meeting”.</li></ul></div>${speakersCard(m)}`;
     return `<p class="empty">${m.status === "failed" ? "No notes." : "Notes will appear here when processing finishes."}</p>`;
   }
   const li = (arr) => (arr?.length ? `<ul class="clean">${arr.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p class="muted">None.</p>`);
   return `
     <h2>Summary</h2><div class="summary">${esc(s.summary)}</div>
     <div class="grid">
-      <div class="card"><h2>Action items</h2>${s.action_items.length ? s.action_items.map((a) => `
-        <div class="ai"><div>${esc(a.task)}${a.due ? `<div class="d">Due ${esc(a.due)}</div>` : ""}</div><div class="o">${esc(a.owner)}</div></div>`).join("") : `<p class="muted">None.</p>`}</div>
       <div class="card"><h2>Decisions</h2>${li(s.decisions)}</div>
       <div class="card"><h2>Key points</h2>${li(s.key_points)}</div>
       <div class="card"><h2>Open questions</h2>${li(s.open_questions)}</div>
@@ -447,6 +508,7 @@ function drawList() {
     .map((m) => `<a class="item ${m.id === current ? "active" : ""}" href="#/m/${m.id}">
       <div class="t">${esc(m.title)}</div>
       <div class="m">${new Date(m.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })} · ${fmt(m.durationSec)}
+      ${m.calendar?.platform ? `<span class="tag">${esc(m.calendar.platform)}</span>` : ""}
       ${m.ownerId !== ME?.id ? `· ${esc((m.ownerName || "").split(" ")[0])}` : m.shared ? "· shared" : ""}
       ${m.status !== "ready" ? `<span class="pill ${m.status}">${m.status}</span>` : ""}</div></a>`)
     .join("") || `<p class="muted" style="padding:10px;font-size:13px">No meetings yet.</p>`;
@@ -546,6 +608,42 @@ Password: ${esc(pw)}</pre></div>`;
   }));
 }
 
+// ---- All action items --------------------------------------------------------
+async function refreshActionsBadge() {
+  try {
+    const all = await api("/action-items");
+    $("#actionsCount").textContent = all.filter((a) => !a.done).length || "";
+    return all;
+  } catch { return []; }
+}
+async function renderActions() {
+  const all = await refreshActionsBadge();
+  const filter = sessionStorage.getItem("aiFilter") || "open";
+  const rows = all.filter((a) => (filter === "all" ? true : filter === "done" ? a.done : !a.done));
+  const byMeeting = new Map();
+  for (const a of rows) {
+    if (!byMeeting.has(a.meetingId)) byMeeting.set(a.meetingId, []);
+    byMeeting.get(a.meetingId).push(a);
+  }
+  main.innerHTML = `
+    <div class="head"><div><h1>Action items</h1><div class="muted">Every follow-up from your meetings in one place.</div></div>
+      <div class="actions seg-ctl">${["open", "done", "all"].map((f) => `<button class="btn ${f === filter ? "primary" : ""}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join("")}</div></div>
+    ${rows.length ? [...byMeeting.values()].map((list) => `
+      <div class="card" style="margin-top:16px"><h2 style="margin-top:0"><a href="#/m/${list[0].meetingId}">${esc(list[0].meetingTitle)}</a>
+        <span class="muted" style="text-transform:none;letter-spacing:0">· ${new Date(list[0].meetingAt).toLocaleDateString()}</span></h2>
+        ${list.map((a) => `<div class="ai ${a.done ? "done" : ""}"><input type="checkbox" data-m="${a.meetingId}" data-id="${a.id}" ${a.done ? "checked" : ""} ${a.canEdit ? "" : "disabled"} />
+          <div class="ai-t">${esc(a.text)}<div class="d">${a.owner ? `<b>${esc(a.owner)}</b>` : "Unassigned"}${a.due ? ` · due ${esc(a.due)}` : ""}</div></div></div>`).join("")}</div>`).join("")
+      : `<p class="empty">${filter === "open" ? "Nothing open." : "No action items yet."}</p>`}`;
+  main.querySelectorAll("[data-f]").forEach((b) => (b.onclick = () => { sessionStorage.setItem("aiFilter", b.dataset.f); renderActions(); }));
+  main.querySelectorAll("input[data-m]").forEach((cb) => (cb.onchange = async () => {
+    const m = await api(`/meetings/${cb.dataset.m}`);
+    const items = m.actionItems || (m.summary?.action_items || []).map((a, i) => ({ id: `c${i}`, text: a.task, owner: a.owner, due: a.due, done: false, source: "claude" }));
+    const a = items.find((x) => x.id === cb.dataset.id);
+    if (a) { a.done = cb.checked; await api(`/meetings/${m.id}`, { method: "PATCH", body: { actionItems: items } }); }
+    renderActions();
+  }));
+}
+
 // ---- My account ------------------------------------------------------------
 function renderAccount() {
   main.innerHTML = `
@@ -611,6 +709,7 @@ function route() {
   if (ME?.mustChangePassword && page !== "account") { location.hash = "#/account"; return; }
   if (page === "m" && id) renderMeeting(id);
   else if (page === "team") renderTeam();
+  else if (page === "actions") renderActions();
   else if (page === "account") renderAccount();
   else renderRecorder();
   drawList();
@@ -627,5 +726,6 @@ $("#meName").textContent = `${ME.name || ME.username}${ME.role === "admin" ? " �
 $("#teamLink").hidden = !isAdmin();
 CONFIG = await api("/config");
 await refreshList();
+refreshActionsBadge();
 route();
 }

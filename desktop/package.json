@@ -1,0 +1,68 @@
+{
+  "name": "meetmind-desktop",
+  "productName": "MeetMind",
+  "version": "1.0.0",
+  "description": "MeetMind desktop companion: detects Teams meetings, records them, syncs to MeetMind for transcripts and action items.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac"
+  },
+  "build": {
+    "appId": "com.meetmind.desktop",
+    "productName": "MeetMind",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**",
+      "renderer/**",
+      "package.json",
+      "assets/**"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.png",
+      "artifactName": "MeetMind-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "MeetMind records your voice in meetings you choose to record.",
+        "NSAudioCaptureUsageDescription": "MeetMind records the meeting audio (other participants) in meetings you choose to record."
+      },
+      "artifactName": "MeetMind-${version}-${arch}.${ext}"
+    },
+    "publish": null,
+    "directories": {
+      "output": "dist"
+    }
+  },
+  "dependencies": {
+    "node-ical": "^0.27.7"
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0"
+  },
+  "author": "MeetMind"
+}

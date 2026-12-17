@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { waitUntil } from "@vercel/functions";
 import { config, isServerless } from "./src/config.js";
 import * as meetings from "./src/meetings.js";
+import * as actions from "./src/actions.js";
 import { processMeeting } from "./src/pipeline.js";
 import { parseTranscript } from "./src/transcribe.js";
 import { ask } from "./src/claude.js";
@@ -127,7 +128,8 @@ api.get(
 api.post(
   "/meetings",
   wrap(async (req, res) => {
-    const m = await meetings.create({ title: req.body?.title, hasVideo: Boolean(req.body?.hasVideo), owner: req.user });
+    const source = ["recording", "desktop"].includes(req.body?.source) ? req.body.source : "recording";
+    const m = await meetings.create({ title: req.body?.title, hasVideo: Boolean(req.body?.hasVideo), owner: req.user, source, calendar: req.body?.calendar });
     res.status(201).json(meetings.view(m));
   }),
 );
@@ -160,6 +162,20 @@ api.post(
   }),
 );
 
+// Open action items across every meeting the user can see.
+api.get(
+  "/action-items",
+  wrap(async (req, res) => {
+    const out = [];
+    for (const m of await meetings.list()) {
+      if (!auth.canView(req.user, m)) continue;
+      for (const a of actions.items(m))
+        out.push({ ...a, meetingId: m.id, meetingTitle: m.title, meetingAt: m.createdAt, canEdit: auth.canEdit(req.user, m) });
+    }
+    res.json(out);
+  }),
+);
+
 api.get("/meetings/:id", load, (req, res) => res.json(meetings.view(req.meeting, { full: true })));
 
 api.patch(
@@ -172,12 +188,18 @@ api.patch(
       m.title = req.body.title.trim();
       m.autoTitle = false;
     }
-    if (req.body.speakers && m.summary) {
-      for (const [label, name] of Object.entries(req.body.speakers)) {
-        const s = m.summary.speakers.find((x) => x.label === label);
+    if (req.body.speakers && typeof req.body.speakers === "object") {
+      m.speakerNames ||= {};
+      for (const [label, name] of Object.entries(req.body.speakers).slice(0, 50)) {
+        m.speakerNames[String(label).slice(0, 40)] = String(name).slice(0, 80);
+        const s = m.summary?.speakers?.find((x) => x.label === label);
         if (s) s.name = String(name);
-        else m.summary.speakers.push({ label, name: String(name) });
       }
+    }
+    if (req.body.actionItems) {
+      const list = actions.sanitize(req.body.actionItems);
+      if (!list) return res.status(400).json({ error: "actionItems must be an array" });
+      m.actionItems = list;
     }
     res.json(meetings.view(await meetings.save(m), { full: true }));
   }),

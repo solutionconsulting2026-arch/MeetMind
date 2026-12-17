@@ -1,0 +1,23 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<link rel="stylesheet" href="base.css"><style>
+html, body { background: transparent; }
+.card { margin: 6px; background: #fff; border-radius: 14px; box-shadow: 0 10px 30px rgba(11,31,58,.25), 0 0 0 1px rgba(11,31,58,.08); padding: 16px 18px; height: calc(100vh - 12px); display: flex; flex-direction: column; gap: 8px; -webkit-app-region: drag; }
+.top { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #2ec4b6; }
+h1 { font-size: 16px; margin: 0; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.meta { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row { display: flex; gap: 8px; margin-top: auto; -webkit-app-region: no-drag; }
+.row .btn { flex: 1; }
+label { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; -webkit-app-region: no-drag; }
+.x { position: absolute; top: 12px; right: 16px; border: 0; background: none; color: var(--muted); font-size: 18px; -webkit-app-region: no-drag; }
+</style></head><body>
+<div class="card">
+  <button class="x" id="close" title="Dismiss">×</button>
+  <div class="top"><span class="dot"></span>MeetMind · <span id="plat" class="pill teams">Teams</span> meeting detected</div>
+  <h1 id="title">Meeting</h1>
+  <div class="meta" id="meta"></div>
+  <label><input type="checkbox" id="always"> Always record meetings without asking</label>
+  <div class="row"><button class="btn" id="skip">Not this one</button><button class="btn red" id="rec">● Record</button></div>
+</div>
+<script src="prompt.js"></script></body></html>
