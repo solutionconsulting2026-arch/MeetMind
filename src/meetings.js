@@ -49,8 +49,10 @@ export async function save(m) {
   return m;
 }
 
-export async function create({ title, source = "recording", hasVideo = false, owner }) {
+export async function create({ title, source = "recording", hasVideo = false, owner, calendar }) {
   const now = new Date();
+  calendar = cleanCalendar(calendar);
+  title = title?.trim() || calendar?.subject;
   const m = {
     id: `${now.toISOString().slice(0, 10)}-${crypto.randomBytes(4).toString("hex")}`,
     title:
@@ -68,6 +70,8 @@ export async function create({ title, source = "recording", hasVideo = false, ow
     summary: null, // Claude structured summary
     error: null,
     deliveries: [],
+    calendar, // { subject, organizer, attendees, start, end, joinUrl, platform } from the desktop app
+    actionItems: null,
   };
   return save(m);
 }
@@ -187,7 +191,7 @@ export function fmtTime(sec = 0) {
 }
 
 export function speakerName(m, label) {
-  const named = m.summary?.speakers?.find((s) => s.label === label)?.name;
+  const named = m.speakerNames?.[label] || m.summary?.speakers?.find((s) => s.label === label)?.name;
   return named || label;
 }
 
@@ -201,18 +205,17 @@ export function transcriptText(m, { names = true } = {}) {
 export function toMarkdown(m) {
   const s = m.summary;
   const out = [`# ${m.title}`, "", `*${new Date(m.createdAt).toUTCString()} · ${fmtTime(m.durationSec)}*`, ""];
+  const c = m.calendar;
+  if (c?.organizer) out.push(`Organizer: ${c.organizer}  `);
+  if (c?.attendees?.length) out.push(`Attendees: ${c.attendees.join(", ")}`, "");
   if (s) {
     out.push("## Summary", "", s.summary, "");
     if (s.decisions?.length) out.push("## Decisions", "", ...s.decisions.map((d) => `- ${d}`), "");
-    if (s.action_items?.length)
-      out.push(
-        "## Action items",
-        "",
-        ...s.action_items.map((a) => `- [ ] ${a.task}${a.owner ? ` — **${a.owner}**` : ""}${a.due ? ` (due ${a.due})` : ""}`),
-        "",
-      );
     if (s.open_questions?.length) out.push("## Open questions", "", ...s.open_questions.map((q) => `- ${q}`), "");
   }
+  const actions = m.actionItems || s?.action_items?.map((a) => ({ text: a.task, owner: a.owner, due: a.due })) || [];
+  if (actions.length)
+    out.push("## Action items", "", ...actions.map((a) => `- [${a.done ? "x" : " "}] ${a.text}${a.owner ? ` — **${a.owner}**` : ""}${a.due ? ` (due ${a.due})` : ""}`), "");
   if (m.transcript?.segments?.length) out.push("## Transcript", "", transcriptText(m), "");
   return out.join("\n");
 }
@@ -223,4 +226,21 @@ export function view(m, { full = false } = {}) {
   if (full) return rest;
   const { transcript, ...light } = rest;
   return { ...light, segmentCount: transcript?.segments?.length || 0 };
+}
+
+// Calendar details sent by the desktop app when it recognises the meeting.
+export function cleanCalendar(c) {
+  if (!c || typeof c !== "object") return null;
+  const str = (v, n = 200) => (v == null ? "" : String(v).trim().slice(0, n));
+  const out = {
+    subject: str(c.subject),
+    organizer: str(c.organizer, 120),
+    attendees: Array.isArray(c.attendees) ? c.attendees.slice(0, 150).map((a) => str(a, 120)).filter(Boolean) : [],
+    start: str(c.start, 40),
+    end: str(c.end, 40),
+    joinUrl: /^https:\/\//.test(c.joinUrl || "") ? str(c.joinUrl, 1000) : "",
+    platform: str(c.platform, 30),
+    detectedFrom: str(c.detectedFrom, 200),
+  };
+  return out.subject || out.platform ? out : null;
 }

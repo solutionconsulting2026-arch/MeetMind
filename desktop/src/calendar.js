@@ -1,0 +1,195 @@
+// Calendar: Outlook/Teams meetings via (a) a published ICS link — no admin needed — or
+// (b) Microsoft 365 sign-in (Graph, Calendars.Read) with your own Entra app client ID.
+const { net, shell } = require("electron");
+const http = require("node:http");
+const crypto = require("node:crypto");
+const ical = require("node-ical");
+const settings = require("./settings");
+const { titleMatchesSubject } = require("./detect");
+
+const LINK = /(https:\/\/(?:teams\.microsoft\.com\/l\/meetup-join|teams\.live\.com\/meet|[\w.-]*zoom\.us\/[jw]|meet\.google\.com|[\w.-]*webex\.com\/(?:meet|join|[\w.-]+\/j\.php))[^\s"<>)\]]*)/i;
+const platformOf = (url = "", hint = "") =>
+  /teams/i.test(url) || /teams/i.test(hint) ? "Teams" : /zoom/i.test(url) ? "Zoom" : /meet\.google/i.test(url) ? "Google Meet" : /webex/i.test(url) ? "Webex" : "";
+const val = (v) => (v == null ? "" : typeof v === "object" ? v.val ?? v.params?.CN ?? "" : String(v));
+const person = (p) => {
+  if (!p) return "";
+  if (typeof p === "string") return p.replace(/^mailto:/i, "");
+  return (p.params?.CN || String(p.val || "").replace(/^mailto:/i, "")).replace(/^"|"$/g, "");
+};
+
+// ---- ICS -------------------------------------------------------------------------
+async function fromIcs(url, from, to) {
+  const r = await net.fetch(url.replace(/^webcal:/i, "https:"));
+  if (!r.ok) throw new Error(`Calendar link returned ${r.status}`);
+  const data = ical.sync.parseICS(await r.text());
+  const out = [];
+  for (const ev of Object.values(data)) {
+    if (ev.type !== "VEVENT" || ev.recurrenceid) continue; // overrides come through expansion
+    let instances;
+    try {
+      instances = ev.rrule
+        ? ical.expandRecurringEvent(ev, { from, to, expandOngoing: true })
+        : [{ start: ev.start, end: ev.end || ev.start, event: ev, isFullDay: ev.datetype === "date" }];
+    } catch {
+      continue;
+    }
+    for (const inst of instances) {
+      const e = inst.event || ev;
+      const start = new Date(inst.start), end = new Date(inst.end || inst.start);
+      if (inst.isFullDay || end < from || start > to || /cancel/i.test(val(e.status))) continue;
+      const blob = [val(e["MICROSOFT-SKYPETEAMSMEETINGURL"]), val(e["X-MICROSOFT-SKYPETEAMSMEETINGURL"]), val(e.location), val(e.description), val(e.url)].join(" ");
+      const joinUrl = blob.match(LINK)?.[1] || "";
+      const att = [].concat(e.attendee || []).map(person).filter(Boolean);
+      out.push({
+        id: `ics:${e.uid}:${start.toISOString()}`,
+        subject: val(e.summary) || "(no title)",
+        start: start.toISOString(),
+        end: end.toISOString(),
+        organizer: person(e.organizer),
+        attendees: att,
+        joinUrl,
+        platform: platformOf(joinUrl, blob),
+        source: "ics",
+      });
+    }
+  }
+  return out;
+}
+
+// ---- Microsoft 365 (Graph) -------------------------------------------------------------
+const SCOPES = "offline_access openid profile User.Read Calendars.Read";
+const authority = () => `https://login.microsoftonline.com/${settings.load().calendar.msTenant || "organizations"}/oauth2/v2.0`;
+
+async function tokenRequest(form) {
+  const r = await net.fetch(`${authority()}/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: settings.load().calendar.msClientId, scope: SCOPES, ...form }).toString(),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error_description?.split("\r\n")[0] || j.error || `token error ${r.status}`);
+  settings.secret("msRefresh", j.refresh_token || settings.secret("msRefresh"));
+  settings.secret("msAccess", { token: j.access_token, exp: Date.now() + (j.expires_in - 120) * 1000 });
+  return j.access_token;
+}
+
+// Interactive sign-in: system browser + loopback redirect (PKCE, no client secret).
+function connectMicrosoft() {
+  const { msClientId } = settings.load().calendar;
+  if (!msClientId) return Promise.reject(new Error("Enter your Microsoft app (client) ID first."));
+  const verifier = crypto.randomBytes(32).toString("base64url");
+  const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+  const state = crypto.randomBytes(12).toString("hex");
+  return new Promise((resolve, reject) => {
+    const srv = http.createServer(async (req, res) => {
+      const u = new URL(req.url, "http://localhost");
+      if (!u.searchParams.has("code") && !u.searchParams.has("error")) return res.end();
+      const done = (html) => res.end(`<html><body style="font-family:system-ui;padding:40px">${html}<p>You can close this tab.</p></body></html>`);
+      try {
+        if (u.searchParams.get("state") !== state) throw new Error("state mismatch");
+        if (u.searchParams.get("error")) throw new Error(u.searchParams.get("error_description") || u.searchParams.get("error"));
+        const redirect_uri = `http://localhost:${srv.address().port}`;
+        const access = await tokenRequest({ grant_type: "authorization_code", code: u.searchParams.get("code"), redirect_uri, code_verifier: verifier });
+        const me = await (await net.fetch("https://graph.microsoft.com/v1.0/me?$select=displayName,mail,userPrincipalName", { headers: { Authorization: `Bearer ${access}` } })).json();
+        settings.save({ calendar: { ...settings.load().calendar, msAccount: me.mail || me.userPrincipalName || me.displayName } });
+        done("<h2>✅ MeetMind is connected to your Microsoft 365 calendar.</h2>");
+        resolve(me);
+      } catch (e) {
+        done(`<h2>Sign-in failed</h2><p>${String(e.message).replace(/</g, "&lt;")}</p>`);
+        reject(e);
+      } finally {
+        setTimeout(() => srv.close(), 500);
+      }
+    });
+    srv.listen(0, "127.0.0.1", () => {
+      const q = new URLSearchParams({
+        client_id: msClientId, response_type: "code", redirect_uri: `http://localhost:${srv.address().port}`, response_mode: "query",
+        scope: SCOPES, state, code_challenge: challenge, code_challenge_method: "S256", prompt: "select_account",
+      });
+      shell.openExternal(`${authority()}/authorize?${q}`);
+    });
+    setTimeout(() => { srv.close(); reject(new Error("Sign-in timed out")); }, 5 * 60 * 1000);
+  });
+}
+function disconnectMicrosoft() {
+  settings.secret("msRefresh", null);
+  settings.secret("msAccess", null);
+  settings.save({ calendar: { ...settings.load().calendar, msAccount: "" } });
+}
+async function graphToken() {
+  const cached = settings.secret("msAccess");
+  if (cached?.token && cached.exp > Date.now()) return cached.token;
+  const refresh = settings.secret("msRefresh");
+  if (!refresh) return null;
+  return tokenRequest({ grant_type: "refresh_token", refresh_token: refresh });
+}
+async function fromGraph(from, to) {
+  const token = await graphToken();
+  if (!token) return [];
+  const q = new URLSearchParams({
+    startDateTime: from.toISOString(), endDateTime: to.toISOString(), $top: "200", $orderby: "start/dateTime",
+    $select: "id,subject,start,end,organizer,attendees,isOnlineMeeting,onlineMeeting,onlineMeetingProvider,isCancelled,isAllDay,location,bodyPreview",
+  });
+  const r = await net.fetch(`https://graph.microsoft.com/v1.0/me/calendarView?${q}`, { headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' } });
+  if (!r.ok) throw new Error(`Microsoft calendar returned ${r.status}`);
+  const { value = [] } = await r.json();
+  return value.filter((e) => !e.isCancelled && !e.isAllDay).map((e) => {
+    const joinUrl = e.onlineMeeting?.joinUrl || `${e.location?.displayName || ""} ${e.bodyPreview || ""}`.match(LINK)?.[1] || "";
+    return {
+      id: `ms:${e.id}`,
+      subject: e.subject || "(no title)",
+      start: new Date(`${e.start.dateTime}Z`).toISOString(),
+      end: new Date(`${e.end.dateTime}Z`).toISOString(),
+      organizer: e.organizer?.emailAddress?.name || e.organizer?.emailAddress?.address || "",
+      attendees: (e.attendees || []).map((a) => a.emailAddress?.name || a.emailAddress?.address).filter(Boolean),
+      joinUrl,
+      platform: e.onlineMeetingProvider === "teamsForBusiness" ? "Teams" : platformOf(joinUrl),
+      source: "microsoft",
+    };
+  });
+}
+
+// ---- Combined ------------------------------------------------------------------------
+let events = [];
+let lastError = "";
+let lastSync = 0;
+async function sync() {
+  const now = new Date();
+  const from = new Date(now); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - 1);
+  const to = new Date(from); to.setDate(to.getDate() + 9); // yesterday .. next week
+  const cal = settings.load().calendar;
+  const jobs = [...cal.icsUrls.filter(Boolean).map((u) => fromIcs(u, from, to)), fromGraph(from, to)];
+  const results = await Promise.allSettled(jobs);
+  const errors = results.filter((r) => r.status === "rejected").map((r) => r.reason.message);
+  const all = results.filter((r) => r.status === "fulfilled").flatMap((r) => r.value);
+  // De-duplicate the same meeting seen in two sources.
+  const seen = new Set();
+  events = all.sort((a, b) => a.start.localeCompare(b.start)).filter((e) => {
+    const k = `${e.subject.toLowerCase()}|${e.start}`;
+    return seen.has(k) ? false : seen.add(k);
+  });
+  lastError = errors.join("; ");
+  lastSync = Date.now();
+  return events;
+}
+const connected = () => Boolean(settings.load().calendar.icsUrls.some(Boolean) || settings.secret("msRefresh"));
+const list = () => events;
+const status = () => ({ connected: connected(), lastSync, lastError, msAccount: settings.load().calendar.msAccount, count: events.length });
+
+// Meetings happening around now (from 15 min before start to 15 min after end).
+function current(at = Date.now()) {
+  return events.filter((e) => Date.parse(e.start) - 15 * 60e3 <= at && at <= Date.parse(e.end) + 15 * 60e3);
+}
+// Best calendar match for a detected meeting window.
+function identify(detected, at = Date.now()) {
+  const cands = current(at);
+  if (!cands.length) return null;
+  const score = (e) =>
+    (detected?.title && titleMatchesSubject(detected.title, e.subject) ? 100 : 0) +
+    (detected?.label && e.platform === detected.label ? 20 : 0) +
+    (e.joinUrl ? 5 : 0) -
+    Math.abs(Date.parse(e.start) - at) / 60e3; // closer start time wins
+  return cands.sort((a, b) => score(b) - score(a))[0];
+}
+
+module.exports = { sync, list, status, current, identify, connectMicrosoft, disconnectMicrosoft, _fromIcsText: (t) => ical.sync.parseICS(t) };

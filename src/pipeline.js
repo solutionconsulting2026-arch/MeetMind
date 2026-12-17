@@ -3,6 +3,7 @@ import * as meetings from "./meetings.js";
 import { transcribe } from "./transcribe.js";
 import { summarize } from "./claude.js";
 import { config } from "./config.js";
+import * as actions from "./actions.js";
 import { waitUntil } from "@vercel/functions";
 
 const running = new Set();
@@ -44,6 +45,9 @@ async function run(id, { skipTranscription = false } = {}) {
       await step("summarizing");
       m.summary = await summarize(m);
       if (m.autoTitle !== false && m.summary.title && /^Meeting \d|^Untitled|^Imported/.test(m.title)) m.title = m.summary.title;
+      m.actionItems = actions.merge(m.actionItems, actions.fromClaude(m.summary));
+    } else {
+      m.actionItems = actions.merge(m.actionItems, actions.extract(m));
     }
     await step("ready");
     await deliver(m);
@@ -63,10 +67,10 @@ async function deliver(m) {
     let body;
     if (url.includes("hooks.slack.com")) {
       const s = m.summary;
-      const actions = s?.action_items?.map((a) => `• ${a.task}${a.owner ? ` — *${a.owner}*` : ""}`).join("\n");
+      const todo = actions.items(m).map((a) => `• ${a.text}${a.owner ? ` — *${a.owner}*` : ""}`).join("\n");
       body = {
         text: `*${m.title}* (${meetings.fmtTime(m.durationSec)})\n${s?.summary || "Transcript ready."}${
-          actions ? `\n\n*Action items*\n${actions}` : ""
+          todo ? `\n\n*Action items*\n${todo}` : ""
         }\n<${link}|Open meeting>`,
       };
     } else {

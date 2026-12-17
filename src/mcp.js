@@ -1,6 +1,7 @@
 // MCP server so Claude (claude.ai connector, Claude Desktop, Claude Code) can
 // pull your meetings, notes and transcripts straight into a conversation.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { items as actionItems } from "./actions.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import * as meetings from "./meetings.js";
@@ -103,11 +104,11 @@ function buildServer(user) {
     },
     async ({ owner, limit_meetings = 10 }) => {
       const rows = [];
-      for (const m of (await visible()).filter((x) => x.summary).slice(0, limit_meetings)) {
-        for (const a of m.summary.action_items || []) {
-          if (owner && !a.owner.toLowerCase().includes(owner.toLowerCase())) continue;
+      for (const m of (await visible()).filter((x) => x.actionItems?.length || x.summary).slice(0, limit_meetings)) {
+        for (const a of actionItems(m)) {
+          if (owner && !(a.owner || "").toLowerCase().includes(owner.toLowerCase())) continue;
           rows.push(
-            `- [ ] ${a.task}${a.owner ? ` — ${a.owner}` : ""}${a.due ? ` (due ${a.due})` : ""}  · ${m.title}, ${m.createdAt.slice(0, 10)}`,
+            `- [${a.done ? "x" : " "}] ${a.text}${a.owner ? ` — ${a.owner}` : ""}${a.due ? ` (due ${a.due})` : ""}  · ${m.title}, ${m.createdAt.slice(0, 10)}`,
           );
         }
       }

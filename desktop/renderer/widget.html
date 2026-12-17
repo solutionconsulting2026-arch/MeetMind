@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<link rel="stylesheet" href="base.css"><style>
+html, body { background: transparent; overflow: hidden; }
+.bar { margin: 4px; height: 50px; border-radius: 25px; background: var(--navy); color: #fff; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 16px; box-shadow: 0 6px 20px rgba(0,0,0,.3); -webkit-app-region: drag; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: #ff4d4f; animation: pulse 1.4s infinite; flex: none; }
+@keyframes pulse { 50% { opacity: .35; } }
+.info { flex: 1; min-width: 0; line-height: 1.2; }
+.title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub { font-size: 11px; color: #9fb0c8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub.warn { color: #ffc56b; }
+.lvl { width: 36px; height: 4px; background: #23395c; border-radius: 2px; overflow: hidden; flex: none; }
+.lvl i { display: block; height: 100%; width: 0; background: #2ec4b6; transition: width .2s; }
+.b { -webkit-app-region: no-drag; border: 0; border-radius: 18px; height: 34px; padding: 0 12px; font-weight: 600; font-size: 12px; }
+.mute { background: #23395c; color: #fff; width: 34px; padding: 0; }
+.mute.on { background: #b54708; }
+.stop { background: #ff4d4f; color: #fff; }
+.keep { background: #2ec4b6; color: var(--navy); display: none; }
+</style></head><body>
+<div class="bar">
+  <span class="dot"></span>
+  <div class="info"><div class="title" id="title">Recording</div><div class="sub" id="sub">0:00</div></div>
+  <div class="lvl"><i id="lvl"></i></div>
+  <button class="b keep" id="keep" title="The meeting looks finished. Keep recording anyway">Keep</button>
+  <button class="b mute" id="mute" title="Mute my microphone in the recording">🎙</button>
+  <button class="b stop" id="stop">■ Stop</button>
+</div>
+<script src="widget.js"></script></body></html>

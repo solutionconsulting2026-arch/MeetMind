@@ -69,6 +69,14 @@ On Vercel, imported files are limited to 4.4 MB per upload. Live recordings are 
 
 > Recording people may require their consent. Announce that the meeting is recorded.
 
+## Desktop app (Teams auto-record)
+
+`desktop/` contains a Windows/Mac tray app. When a Teams meeting starts it offers to record it, names the recording from your Outlook calendar, saves it locally and syncs it here for the transcript and action items. See [desktop/README.md](desktop/README.md). Installers are published under **Releases**.
+
+## Action items
+
+Each meeting has an editable action-item list: check items off, edit them, set owners, add your own. With `ANTHROPIC_API_KEY` set, Claude writes the list. Without it, MeetMind finds commitments in the transcript ("I'll send…", "Can you…" answered "Sure", "We need to…") and picks up owners and due dates. The **Action items** page in the sidebar lists the open items from every meeting.
+
 ## Team accounts
 
 Set `APP_PASSWORD` to turn on sign-in. The built-in **admin** account signs in with username `admin` and that password, so it can never be locked out.
