@@ -5,7 +5,7 @@ import { speakerName } from "./meetings.js";
 
 const VERBS =
   "send|share|follow up|schedule|set up|setup|prepare|draft|review|check|update|create|book|call|email|mail|write|look into|get back|circulate|finali[sz]e|fix|deploy|reach out|confirm|organi[sz]e|arrange|submit|complete|finish|provide|test|investigate|sort out|coordinate|connect|loop in|ping|raise|align|present|build|plan|document|upload|invite|cancel|approve|sign";
-const FIRST = new RegExp(`\\b(i'?ll|i will|i'm going to|i am going to|i can|let me|i'?ll take|i'?ll make sure)\\b[^.?!]*\\b(${VERBS})\\b`, "i");
+const FIRST = new RegExp(`\\b(i need to|i have to|i must|i should|i'?ll|i will|i'm going to|i am going to|i can|let me|i'?ll take|i'?ll make sure)\\b[^.?!]*\\b(${VERBS})\\b`, "i");
 const TEAM = new RegExp(`\\b(we'?ll|we will|we need to|we should|we have to|we must)\\b[^.?!]*\\b(${VERBS})\\b`, "i");
 const ASK = new RegExp(`\\b(can you|could you|would you|please|you'?ll need to|you need to|make sure you)\\b[^.?!]*\\b(${VERBS})\\b`, "i");
 const MARKER = /\b(action item|next steps?|to-?do|takeaway)\b/i;
@@ -51,7 +51,11 @@ export function fromClaude(summary) {
 export function merge(existing, generated = []) {
   existing ||= [];
   const done = new Set(existing.filter((a) => a.done).map((a) => a.text));
-  return [...existing.filter((a) => a.source === "manual"), ...generated.map((a) => ({ ...a, done: done.has(a.text) }))];
+  const linked = new Map(existing.filter((a) => a.taskId).map((a) => [a.text, a.taskId]));
+  return [
+    ...existing.filter((a) => a.source === "manual"),
+    ...generated.map((a) => ({ ...a, done: done.has(a.text), ...(linked.has(a.text) ? { taskId: linked.get(a.text) } : {}) })),
+  ];
 }
 
 export function sanitize(list) {

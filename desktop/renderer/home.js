@@ -103,7 +103,7 @@ async function renderRecordings() {
         const open = (r.actionItems || []).filter((a) => !a.done).length;
         return `<tr><td>${new Date(r.createdAt).toLocaleDateString([], { day: "numeric", month: "short" })} ${time(r.createdAt)}</td>
           <td><b>${esc(r.title)}</b> ${platPill(r.platform)}${r.calendar?.organizer ? `<div class="muted" style="font-size:12px">${esc(r.calendar.organizer)}${r.calendar.attendees?.length ? ` · ${r.calendar.attendees.length} attendees` : ""}</div>` : ""}</td>
-          <td>${r.durationSec ? fmt(r.durationSec) : "—"}</td>
+          <td>${r.durationSec ? fmt(r.durationSec) : "—"}${r.screenBytes ? `<div class="muted" style="font-size:12px">🖥 ${(r.screenBytes / 1048576).toFixed(0)} MB screen</div>` : ""}</td>
           <td><span class="pill ${cls}" title="${esc(r.uploadError || r.cloudError || "")}">${esc(label)}</span></td>
           <td>${r.actionItems ? `${open} open` : "—"}</td>
           <td class="r">${r.cloudId ? `<button class="btn sm" data-web="${esc(r.cloudId)}">Open</button>` : ""}
@@ -185,6 +185,17 @@ async function renderSettings() {
         <div class="help">macOS doesn't let apps record system audio directly. Install the free <b>BlackHole 2ch</b> driver, then in <b>Audio MIDI Setup</b> create a <b>Multi-Output Device</b> (your speakers/headphones + BlackHole) and select it as the output in Teams. MeetMind picks BlackHole up automatically.</div>`}</div>
   </div>
 
+  <h2>Screen recording</h2>
+  <div class="card form">
+    <label>Record my screen<small>Slides, demos and shared docs</small></label>
+    <div class="checks"><label><input type="checkbox" id="recordScreen" ${s.recordScreen ? "checked" : ""}> Record the screen alongside the audio</label></div>
+    <label>Quality<small>Lower = smaller files</small></label>
+    <div><select id="screenQuality">${opt("efficient", "Efficient — 720p · 5 fps · ~160 MB/hour (recommended)", s.screenQuality)}${opt("balanced", "Balanced — 1080p · 10 fps · ~340 MB/hour", s.screenQuality)}${opt("high", "High — native resolution · 15 fps · ~700 MB/hour", s.screenQuality)}</select>
+      <div class="help">VP9 with a text-sharpening hint: slides and code stay crisp at a fraction of normal video size. MeetMind's own pop-ups are hidden from the recording.${mm.platform === "darwin" ? " macOS asks for <b>Screen Recording</b> permission the first time." : ""}</div></div>
+    <label>Sync</label>
+    <div class="checks"><label><input type="checkbox" id="uploadScreen" ${s.uploadScreen ? "checked" : ""}> Upload the screen recording to MeetMind (otherwise it stays on this computer)</label></div>
+  </div>
+
   <h2>Storage &amp; startup</h2>
   <div class="card form">
     <label>Recordings folder</label>
@@ -201,7 +212,8 @@ async function renderSettings() {
   };
   $("#serverUrl").onchange = (e) => save({ serverUrl: e.target.value.trim() });
   $("#signIn").onclick = () => mm.invoke("open:web");
-  for (const id of ["uploadToCloud", "autoStop", "includeMic", "launchAtLogin"]) $(`#${id}`).onchange = (e) => save({ [id]: e.target.checked });
+  for (const id of ["uploadToCloud", "autoStop", "includeMic", "launchAtLogin", "recordScreen", "uploadScreen"]) $(`#${id}`).onchange = (e) => save({ [id]: e.target.checked });
+  $("#screenQuality").onchange = (e) => save({ screenQuality: e.target.value });
   $("#onDetect").onchange = (e) => save({ onDetect: e.target.value });
   $("#remindBeforeMin").onchange = (e) => save({ remindBeforeMin: Math.max(0, Number(e.target.value) || 0) });
   $("#micDeviceId").onchange = (e) => save({ micDeviceId: e.target.value });

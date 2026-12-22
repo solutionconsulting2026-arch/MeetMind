@@ -70,6 +70,13 @@ class LocalStorage {
   async remove(prefix) {
     await fsp.rm(this.p(prefix), { recursive: true, force: true });
   }
+  async listSized(prefix) {
+    const keys = await this.list(prefix);
+    return Promise.all(keys.map(async (key) => ({ key, size: (await fsp.stat(this.p(key))).size })));
+  }
+  async readStream(key, start, end) {
+    return fs.createReadStream(this.p(key), { start, end });
+  }
   async sendMedia(key, req, res, contentType) {
     const file = this.p(key);
     if (!fs.existsSync(file)) return res.sendStatus(404);
@@ -131,6 +138,21 @@ class VercelBlobStorage {
   async remove(prefix) {
     const keys = await this.list(prefix);
     for (let i = 0; i < keys.length; i += 500) await this.blob.del(keys.slice(i, i + 500));
+  }
+  async listSized(prefix) {
+    const out = [];
+    let cursor;
+    do {
+      const r = await this.blob.list({ prefix, cursor, limit: 1000 });
+      out.push(...r.blobs.map((b) => ({ key: b.pathname, size: b.size })));
+      cursor = r.hasMore ? r.cursor : undefined;
+    } while (cursor);
+    return out;
+  }
+  async readStream(key, start, end) {
+    const r = await this.blob.get(key, { access: "private", headers: { Range: `bytes=${start}-${end}` } });
+    if (!r?.stream) throw new Error(`blob not found: ${key}`);
+    return Readable.fromWeb(r.stream);
   }
   async sendMedia(key, req, res, contentType) {
     const r = await this.blob.get(key, {
@@ -220,6 +242,22 @@ class S3Storage {
         }),
       );
     }
+  }
+  async listSized(prefix) {
+    const out = [];
+    let token;
+    do {
+      const r = await this.client.send(
+        new this.c.ListObjectsV2Command({ Bucket: this.bucket, Prefix: this.k(prefix), ContinuationToken: token }),
+      );
+      for (const o of r.Contents || []) out.push({ key: o.Key.slice(this.prefix.length), size: o.Size });
+      token = r.IsTruncated ? r.NextContinuationToken : undefined;
+    } while (token);
+    return out;
+  }
+  async readStream(key, start, end) {
+    const r = await this.client.send(new this.c.GetObjectCommand({ Bucket: this.bucket, Key: this.k(key), Range: `bytes=${start}-${end}` }));
+    return r.Body;
   }
   async sendMedia(key, req, res, contentType) {
     try {

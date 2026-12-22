@@ -15,6 +15,9 @@ const DEFAULTS = {
   onDetect: "ask", // ask | always | never
   autoStop: true,
   includeMic: true,
+  recordScreen: true, // screen video alongside the audio
+  screenQuality: "efficient", // efficient | balanced | high
+  uploadScreen: true, // also sync the screen recording to MeetMind
   micDeviceId: "",
   loopbackDeviceId: "", // macOS: BlackHole / Loopback etc.
   remindBeforeMin: 1,

@@ -1,18 +1,26 @@
 // Hidden window: captures meeting audio (system/loopback) + your microphone, mixes them
-// and streams 5-second WebM/Opus chunks to the main process.
-let rec, ctx, micGain, levelTimer, tracks = [];
+// and streams 5-second WebM/Opus chunks to the main process. Optionally records the
+// screen too (VP9, low frame rate, "detail" hint: sharp text at ~160 MB/hour).
+let rec, vrec, ctx, micGain, levelTimer, tracks = [];
 
 const warn = (msg) => mm.send("capture:warning", msg);
+const QUALITY = {
+  efficient: { w: 1280, h: 720, fps: 5, bps: 300_000 },
+  balanced: { w: 1920, h: 1080, fps: 10, bps: 700_000 },
+  high: { w: 3840, h: 2160, fps: 15, bps: 1_500_000 },
+};
 
-async function systemAudio(opts) {
-  if (mm.platform === "win32") {
-    // Main process answers with the whole screen + 'loopback' (Windows system audio).
-    const s = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: { frameRate: 1, width: 320, height: 180 } });
-    s.getVideoTracks().forEach((t) => (t.enabled = false));
-    if (!s.getAudioTracks().length) throw new Error("Windows did not provide system audio");
-    return s;
-  }
-  // macOS/Linux: a loopback input device (BlackHole, Loopback, a PulseAudio monitor…).
+// One display capture serves both needs: Windows system audio ('loopback') and the screen video.
+function displayStream(opts) {
+  const q = QUALITY[opts.screenQuality] || QUALITY.efficient;
+  const video = opts.screen
+    ? { frameRate: { ideal: q.fps, max: q.fps }, width: { max: q.w }, height: { max: q.h } }
+    : { frameRate: 1, width: 320, height: 180 };
+  return navigator.mediaDevices.getDisplayMedia({ audio: mm.platform === "win32", video });
+}
+
+// macOS/Linux: a loopback input device (BlackHole, Loopback, a PulseAudio monitor…).
+async function loopbackAudio(opts) {
   if (opts.loopbackDeviceId) {
     return navigator.mediaDevices.getUserMedia({
       audio: { deviceId: { exact: opts.loopbackDeviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
@@ -30,14 +38,29 @@ mm.on("capture:start", async (opts) => {
     const dest = ctx.createMediaStreamDestination();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 512;
+    let display = null;
+    if (mm.platform === "win32" || opts.screen) {
+      try {
+        display = await displayStream(opts);
+        tracks.push(...display.getTracks());
+        if (!opts.screen) display.getVideoTracks().forEach((t) => (t.enabled = false));
+      } catch (e) {
+        warn(opts.screen ? `Screen recording unavailable (${e.message}).` : `Mic only — meeting audio unavailable (${e.message}).`);
+      }
+    }
     let sys = null;
-    try {
-      sys = await systemAudio(opts);
-    } catch (e) {
-      warn(`Mic only — meeting audio unavailable (${e.message}).`);
+    if (mm.platform === "win32") {
+      if (display?.getAudioTracks().length) sys = new MediaStream(display.getAudioTracks());
+      else if (display) warn("Mic only — Windows did not provide system audio.");
+    } else {
+      try {
+        sys = await loopbackAudio(opts);
+        if (sys) tracks.push(...sys.getTracks());
+      } catch (e) {
+        warn(`Mic only — meeting audio unavailable (${e.message}).`);
+      }
     }
     if (sys) {
-      tracks.push(...sys.getTracks());
       const src = ctx.createMediaStreamSource(new MediaStream(sys.getAudioTracks()));
       src.connect(dest); src.connect(analyser);
     } else if (mm.platform !== "win32") {
@@ -72,7 +95,19 @@ mm.on("capture:start", async (opts) => {
     rec.ondataavailable = async (e) => { if (e.data.size) mm.send("capture:chunk", new Uint8Array(await e.data.arrayBuffer())); };
     rec.onstop = () => setTimeout(() => { cleanup(); mm.send("capture:stopped"); }, 100);
     rec.start(5000);
-    mm.send("capture:started", { system: Boolean(sys), mic: Boolean(micGain) });
+
+    // Screen video (+ the same mixed audio, so the video file plays on its own).
+    const vTrack = opts.screen && display?.getVideoTracks()[0];
+    if (vTrack) {
+      vTrack.contentHint = "detail";
+      const q = QUALITY[opts.screenQuality] || QUALITY.efficient;
+      const mimeType = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t));
+      vrec = new MediaRecorder(new MediaStream([vTrack, ...dest.stream.getAudioTracks()]), { mimeType, videoBitsPerSecond: q.bps, audioBitsPerSecond: 48000 });
+      vrec.ondataavailable = async (e) => { if (e.data.size) mm.send("capture:vchunk", new Uint8Array(await e.data.arrayBuffer())); };
+      vTrack.addEventListener("ended", () => { if (vrec?.state === "recording") { warn("Screen capture ended — audio continues."); vrec.stop(); } });
+      vrec.start(5000);
+    }
+    mm.send("capture:started", { system: Boolean(sys), mic: Boolean(micGain), screen: Boolean(vrec) });
   } catch (e) {
     cleanup();
     mm.send("capture:error", e.message);
@@ -80,12 +115,21 @@ mm.on("capture:start", async (opts) => {
 });
 
 mm.on("capture:mute", (muted) => { if (micGain) micGain.gain.value = muted ? 0 : 1; });
-mm.on("capture:stop", () => { if (rec && rec.state !== "inactive") rec.stop(); else mm.send("capture:stopped"); });
+mm.on("capture:stop", () => {
+  const live = [rec, vrec].filter((r) => r && r.state !== "inactive");
+  if (!live.length) { cleanup(); return mm.send("capture:stopped"); }
+  let left = live.length;
+  // Wait for both recorders to flush their final chunk before reporting.
+  for (const r of live) {
+    r.onstop = () => { if (--left === 0) setTimeout(() => { cleanup(); mm.send("capture:stopped"); }, 150); };
+    r.stop();
+  }
+});
 
 function cleanup() {
   clearInterval(levelTimer);
   tracks.forEach((t) => t.stop());
   tracks = [];
   ctx?.close().catch(() => {});
-  ctx = rec = micGain = null;
+  ctx = rec = vrec = micGain = null;
 }

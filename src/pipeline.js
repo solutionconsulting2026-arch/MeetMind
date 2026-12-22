@@ -4,6 +4,7 @@ import { transcribe } from "./transcribe.js";
 import { summarize } from "./claude.js";
 import { config } from "./config.js";
 import * as actions from "./actions.js";
+import { tasksFromMeeting } from "./workspace.js";
 import { waitUntil } from "@vercel/functions";
 
 const running = new Set();
@@ -49,6 +50,8 @@ async function run(id, { skipTranscription = false } = {}) {
     } else {
       m.actionItems = actions.merge(m.actionItems, actions.extract(m));
     }
+    // Action items owned by a teammate land on their task list.
+    await tasksFromMeeting(m).catch((e) => console.error("[tasks]", e));
     await step("ready");
     await deliver(m);
   } catch (e) {
