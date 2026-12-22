@@ -26,7 +26,11 @@ const cache = new Map(); // id -> meeting
 let loaded = false;
 
 const key = (id, file) => `meetings/${id}/${file}`;
-const chunkPrefix = (id, kind) => `meetings/${id}/chunks/${kind}/`;
+// Audio chunks are stitched into one file after the meeting (transcription needs it).
+// Screen video stays segmented under media/<id>/video/ and is played back straight
+// from the segments with byte ranges: no stitching of large files on the server.
+const chunkPrefix = (id, kind) => (kind === "video" ? `media/${id}/video/` : `meetings/${id}/chunks/${kind}/`);
+const manifestKey = (id) => `media/${id}/video.json`;
 const chunkKey = (id, kind, seq) => `${chunkPrefix(id, kind)}${String(seq).padStart(6, "0")}.part`;
 
 async function loadAll() {
@@ -114,30 +118,39 @@ export async function writeUpload(id, kind, readable) {
   }
 }
 
-// Stitch the recorded chunks into the final media files.
+// Finalise media: stitch audio chunks into audio.webm; index the video segments.
 export async function commit(id, { durationSec } = {}) {
   const m = await get(id);
-  for (const kind of Object.keys(MEDIA)) {
-    const parts = (await storage.list(chunkPrefix(id, kind))).filter((k) => k.endsWith(".part")).sort();
-    if (!parts.length) continue;
+  const parts = (await storage.list(chunkPrefix(id, "audio"))).filter((k) => k.endsWith(".part")).sort();
+  if (parts.length) {
     const dir = await fsp.mkdtemp(path.join(tmpRoot, "join-"));
     try {
-      const out = path.join(dir, MEDIA[kind].file);
+      const out = path.join(dir, MEDIA.audio.file);
       const tmp = path.join(dir, "part");
       for (const part of parts) {
         await storage.download(part, tmp);
         await fsp.appendFile(out, await fsp.readFile(tmp));
       }
-      await storage.putFile(key(id, MEDIA[kind].file), out, MEDIA[kind].type);
-      m.media[kind] = true;
+      await storage.putFile(key(id, MEDIA.audio.file), out, MEDIA.audio.type);
+      m.media.audio = true;
     } finally {
       await fsp.rm(dir, { recursive: true, force: true });
     }
-    await storage.remove(chunkPrefix(id, kind));
+  }
+  const segs = (await storage.listSized(chunkPrefix(id, "video"))).filter((x) => x.key.endsWith(".part")).sort((a, b) => a.key.localeCompare(b.key));
+  if (segs.length) {
+    const size = segs.reduce((n, x) => n + x.size, 0);
+    await storage.putJSON(manifestKey(id), { size, parts: segs });
+    m.media.video = true;
+    m.videoBytes = size;
   }
   await storage.remove(`meetings/${id}/chunks/`);
   if (durationSec) m.durationSec = Math.round(durationSec);
   return save(m);
+}
+
+async function videoManifest(id) {
+  return storage.getJSON(manifestKey(id));
 }
 
 // Local file path for a meeting's media (downloads from cloud storage into a temp file if needed).
@@ -146,17 +159,60 @@ export async function mediaFile(id, kind) {
   const local = await storage.localPath(k);
   if (local) return { file: local, cleanup: async () => {} };
   const dir = await fsp.mkdtemp(path.join(tmpRoot, "dl-"));
-  const file = await storage.download(k, path.join(dir, MEDIA[kind].file));
+  const file = path.join(dir, MEDIA[kind].file);
+  const man = kind === "video" ? await videoManifest(id) : null;
+  if (man) {
+    const tmp = path.join(dir, "part");
+    for (const p of man.parts) {
+      await storage.download(p.key, tmp);
+      await fsp.appendFile(file, await fsp.readFile(tmp));
+    }
+  } else {
+    await storage.download(k, file);
+  }
   return { file, cleanup: () => fsp.rm(dir, { recursive: true, force: true }) };
 }
 
-export function sendMedia(id, kind, req, res) {
-  return storage.sendMedia(key(id, MEDIA[kind].file), req, res, MEDIA[kind].type);
+const MAX_RANGE = 8 * 1024 * 1024; // answer open-ended ranges in 8 MB slices
+export async function sendMedia(id, kind, req, res) {
+  if (kind !== "video") return storage.sendMedia(key(id, MEDIA[kind].file), req, res, MEDIA[kind].type);
+  const man = await videoManifest(id);
+  if (!man) return storage.sendMedia(key(id, MEDIA.video.file), req, res, MEDIA.video.type); // older meetings
+  const total = man.size;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
+  let start = 0;
+  let end = total - 1;
+  if (m) {
+    if (m[1] === "") { start = Math.max(0, total - Number(m[2])); }
+    else { start = Number(m[1]); end = m[2] === "" ? Math.min(total - 1, start + MAX_RANGE - 1) : Math.min(total - 1, Number(m[2])); }
+    if (start >= total || start > end) return res.status(416).set("Content-Range", `bytes */${total}`).end();
+  }
+  res.status(m ? 206 : 200);
+  res.setHeader("Content-Type", MEDIA.video.type);
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Cache-Control", "private, max-age=3600");
+  res.setHeader("Content-Length", end - start + 1);
+  if (m) res.setHeader("Content-Range", `bytes ${start}-${end}/${total}`);
+  let offset = 0;
+  for (const p of man.parts) {
+    const pStart = offset;
+    const pEnd = offset + p.size - 1;
+    offset += p.size;
+    if (pEnd < start || p.size === 0) continue;
+    if (pStart > end) break;
+    const from = Math.max(start, pStart) - pStart;
+    const to = Math.min(end, pEnd) - pStart;
+    const stream = await storage.readStream(p.key, from, to);
+    await pipeline(stream, res, { end: false });
+    if (res.destroyed) return;
+  }
+  res.end();
 }
 
 export async function remove(id) {
   cache.delete(id);
   await storage.remove(`meetings/${id}/`);
+  await storage.remove(`media/${id}/`);
 }
 
 // Recordings left in "recording" (browser closed mid-meeting, server restart):

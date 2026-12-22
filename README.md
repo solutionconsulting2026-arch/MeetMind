@@ -1,4 +1,6 @@
-# MeetMind — bot-free meeting recorder with Claude
+# MeetMind — the team workspace for meetings, tasks and follow-ups
+
+One place for your team's day: **Home** (schedule, KPIs, what's due), **Meetings** (recordings, screen video, transcripts, notes), **Tasks** (list + board) and **Follow-ups**. Every meeting's action items land on the right person's task list automatically.
 
 Records any meeting **from outside the call** — no bot joins. Your browser captures the meeting tab or screen audio plus your microphone. Each recording is transcribed and turned into notes by Claude, then made available **inside Claude** through an MCP connector.
 
@@ -73,9 +75,29 @@ On Vercel, imported files are limited to 4.4 MB per upload. Live recordings are 
 
 `desktop/` contains a Windows/Mac tray app. When a Teams meeting starts it offers to record it, names the recording from your Outlook calendar, saves it locally and syncs it here for the transcript and action items. See [desktop/README.md](desktop/README.md). Installers are published under **Releases**.
 
+## Workspace: Home, Tasks, Follow-ups
+
+- **Home — My day**: greeting, KPIs (due today, overdue, follow-ups due, done this week, meetings and hours recorded), today's schedule with Join buttons (synced from the desktop app's calendar), my tasks, follow-ups, recent meetings and action items still to assign.
+- **Tasks**: quick-add with natural shortcuts — `Send proposal to Acme @priya friday !high` assigns, dates and prioritises in one line. Group by Overdue / Today / Next 7 days / Later; switch to a drag-and-drop **Board** (To do · In progress · Done). Scopes: assigned to me, created by me, team.
+- **Follow-ups**: who to get back to, by when and how (email, call, message). One click **Draft** opens a pre-written email; **Claude** opens claude.ai with a follow-up draft request that includes the meeting's notes; **Snooze** moves it on.
+- **Meetings → tasks**: after processing, every action item whose owner matches a teammate (first name, full name or username) becomes their task — "send / email / follow up / call" items become follow-ups. Ticking a task off also ticks the meeting's action item, and the other way round. Any item can be sent to a task list by hand (**→ Task**).
+- **⌘K / Ctrl K** command palette (jump anywhere, search meetings and tasks, create a task from what you typed); shortcuts `N` new task, `R` record, `G` then `H/M/T/F` to navigate, `/` search.
+
+## Screen recording
+
+Tick **Record my screen** (web) or keep *Settings › Screen recording* on (desktop). Meetings are mostly slides, documents and faces, so MeetMind records VP9 at a low frame rate with a text-sharpening hint:
+
+| Preset | Resolution | FPS | Size |
+|---|---|---|---|
+| Efficient (default) | up to 720p | 5 | ~160 MB/hour (often far less for static slides) |
+| Balanced | up to 1080p | 10 | ~340 MB/hour |
+| High | native | 15 | ~700 MB/hour |
+
+The video streams up in 5-second segments while you record and is **never re-encoded or stitched on the server**: playback serves byte ranges straight from the segments, so hour-long recordings work on serverless hosting too. The desktop app keeps `screen.webm` next to the audio, hides its own pop-ups from the capture, and resumes an interrupted upload from the last byte the server has.
+
 ## Action items
 
-Each meeting has an editable action-item list: check items off, edit them, set owners, add your own. With `ANTHROPIC_API_KEY` set, Claude writes the list. Without it, MeetMind finds commitments in the transcript ("I'll send…", "Can you…" answered "Sure", "We need to…") and picks up owners and due dates. The **Action items** page in the sidebar lists the open items from every meeting.
+Each meeting has an editable action-item list: check items off, edit them, set owners, add your own. With `ANTHROPIC_API_KEY` set, Claude writes the list. Without it, MeetMind finds commitments in the transcript ("I'll send…", "Can you…" answered "Sure", "We need to…") and picks up owners and due dates. The **Action items** page lists the open items from every meeting; items owned by teammates also appear on their task lists.
 
 ## Team accounts
 

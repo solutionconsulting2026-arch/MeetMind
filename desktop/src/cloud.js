@@ -40,10 +40,10 @@ async function exportMd(id) {
   return r.text();
 }
 
-async function putChunk(id, seq, buf) {
+async function putChunk(id, seq, buf, kind = "audio") {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await call(`/meetings/${id}/chunks/audio/${seq}`, { method: "PUT", body: buf, headers: { "Content-Type": "audio/webm" } });
+      return await call(`/meetings/${id}/chunks/${kind}/${seq}`, { method: "PUT", body: buf, headers: { "Content-Type": `${kind}/webm` } });
     } catch (e) {
       if (e.status === 401 || e.status === 403 || attempt >= 5) throw e;
       await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 15000)));
@@ -53,7 +53,7 @@ async function putChunk(id, seq, buf) {
 
 // Live upload during a recording: sequential queue, never blocks the recorder.
 class LiveUpload {
-  constructor(id) { Object.assign(this, { id, seq: 0, queue: [], busy: false, failed: null }); }
+  constructor(id, kind = "audio") { Object.assign(this, { id, kind, seq: 0, sentBytes: 0, queue: [], busy: false, failed: null }); }
   push(buf) {
     if (this.failed) return;
     this.queue.push(buf);
@@ -64,7 +64,8 @@ class LiveUpload {
     this.busy = true;
     try {
       while (this.queue.length && !this.failed) {
-        await putChunk(this.id, this.seq, this.queue[0]);
+        await putChunk(this.id, this.seq, this.queue[0], this.kind);
+        this.sentBytes += this.queue[0].length;
         this.queue.shift();
         this.seq++;
       }
@@ -82,27 +83,37 @@ class LiveUpload {
   }
 }
 
-// Upload a finished local recording in 4 MB slices (works offline-first: run any time later).
-async function uploadFile(file, { title, calendar, durationSec, replaceId, onProgress }) {
-  if (replaceId) await deleteMeeting(replaceId);
-  const m = await createMeeting({ title, calendar });
+// Upload part of a local file in 4 MB slices (Vercel accepts request bodies up to 4.5 MB).
+// fromByte/fromSeq resume where a live upload stopped: segments are byte ranges in order.
+async function uploadSlices(id, file, kind, { fromByte = 0, fromSeq = 0, onProgress } = {}) {
   const size = fs.statSync(file).size;
   const fd = fs.openSync(file, "r");
   try {
     const SLICE = 4 * 1024 * 1024;
-    for (let seq = 0, pos = 0; pos < size; seq++, pos += SLICE) {
+    for (let seq = fromSeq, pos = fromByte; pos < size; seq++, pos += SLICE) {
       const buf = Buffer.alloc(Math.min(SLICE, size - pos));
       fs.readSync(fd, buf, 0, buf.length, pos);
-      await putChunk(m.id, seq, buf);
+      await putChunk(id, seq, buf, kind);
       onProgress?.(Math.min(1, (pos + buf.length) / size));
     }
   } finally {
     fs.closeSync(fd);
   }
+}
+
+// Upload a finished local recording (works offline-first: run any time later).
+async function uploadFile(file, { title, calendar, durationSec, replaceId, onProgress, videoFile }) {
+  if (replaceId) await deleteMeeting(replaceId);
+  const m = await createMeeting({ title, calendar });
+  await uploadSlices(m.id, file, "audio", { onProgress });
+  if (videoFile && fs.existsSync(videoFile)) await uploadSlices(m.id, videoFile, "video");
   await finish(m.id, durationSec);
   return m;
 }
 
+// Today's and the coming week's meetings, shown on the web app's Home screen.
+const pushCalendar = (events) => call("/calendar", { method: "POST", json: { events } });
+
 const webUrl = (hash = "") => `${base()}/${hash}`;
 
-module.exports = { PARTITION, me, createMeeting, finish, getMeeting, exportMd, LiveUpload, uploadFile, webUrl, call };
+module.exports = { PARTITION, me, createMeeting, finish, getMeeting, exportMd, LiveUpload, uploadFile, uploadSlices, pushCalendar, webUrl, call };

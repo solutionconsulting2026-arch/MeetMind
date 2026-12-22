@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { waitUntil } from "@vercel/functions";
 import { config, isServerless } from "./src/config.js";
 import * as meetings from "./src/meetings.js";
+import * as tasks from "./src/tasks.js";
+import * as workspace from "./src/workspace.js";
 import * as actions from "./src/actions.js";
 import { processMeeting } from "./src/pipeline.js";
 import { parseTranscript } from "./src/transcribe.js";
@@ -199,9 +201,13 @@ api.patch(
     if (req.body.actionItems) {
       const list = actions.sanitize(req.body.actionItems);
       if (!list) return res.status(400).json({ error: "actionItems must be an array" });
-      m.actionItems = list;
+      // keep task links made by automation
+      const prev = new Map((m.actionItems || []).map((x) => [x.id, x.taskId]));
+      m.actionItems = list.map((x) => (prev.get(x.id) ? { ...x, taskId: prev.get(x.id) } : x));
     }
-    res.json(meetings.view(await meetings.save(m), { full: true }));
+    const saved = await meetings.save(m);
+    if (req.body.actionItems) await workspace.syncActionItemsToTasks(saved).catch((e) => console.error("[tasks]", e));
+    res.json(meetings.view(saved, { full: true }));
   }),
 );
 
@@ -294,6 +300,61 @@ api.post(
     await meetings.save(m);
     processMeeting(m.id, { skipTranscription: true });
     res.status(201).json(meetings.view(m));
+  }),
+);
+
+// ---- Workspace: home, tasks & follow-ups, team, calendar -----------------------
+api.get("/home", wrap(async (req, res) => res.json(await workspace.home(req.user, String(req.query.today || "")))));
+api.get("/team/members", wrap(async (_req, res) => res.json(await workspace.members())));
+api.get("/calendar", wrap(async (req, res) => res.json(await workspace.calendar(req.user))));
+api.post("/calendar", wrap(async (req, res) => res.json({ saved: await workspace.saveCalendar(req.user, req.body?.events) })));
+api.get(
+  "/tasks",
+  wrap(async (req, res) => res.json(await tasks.list(req.user, { scope: String(req.query.scope || "mine"), kind: req.query.kind }))),
+);
+const withAssignee = async (body) => {
+  if (body?.assigneeId) {
+    const who = (await workspace.members()).find((u) => u.id === body.assigneeId);
+    if (!who) throw Object.assign(new Error("Unknown assignee"), { status: 400 });
+    body.assigneeName = who.name;
+  }
+  return body || {};
+};
+api.post("/tasks", wrap(async (req, res) => res.status(201).json(await tasks.create(req.user, await withAssignee(req.body)))));
+api.patch(
+  "/tasks/:id",
+  wrap(async (req, res) => {
+    const { task, before } = await tasks.update(req.user, req.params.id, await withAssignee(req.body));
+    if (task.status !== before.status) await workspace.syncTaskToMeeting(task).catch((e) => console.error("[tasks]", e));
+    res.json(task);
+  }),
+);
+api.delete(
+  "/tasks/:id",
+  wrap(async (req, res) => {
+    await tasks.remove(req.user, req.params.id);
+    res.status(204).end();
+  }),
+);
+// Turn a meeting action item into a task on someone's list.
+api.post(
+  "/meetings/:id/action-items/:itemId/task",
+  loadEdit,
+  wrap(async (req, res) => {
+    const m = req.meeting;
+    if (!m.actionItems) m.actionItems = actions.items(m).map((a) => ({ ...a }));
+    const a = m.actionItems.find((x) => x.id === req.params.itemId);
+    if (!a) return res.status(404).json({ error: "action item not found" });
+    const members = await workspace.members();
+    const who = members.find((u) => u.id === req.body?.assigneeId) || workspace.matchMember(members, a.owner) || members.find((u) => u.id === req.user.id) || req.user;
+    const t = await tasks.create(
+      req.user,
+      { title: a.text, kind: req.body?.kind || "task", due: req.body?.due || workspace.dueFrom(a.due, m.createdAt), visibility: m.shared ? "team" : "private", tags: ["meeting"] },
+      { assigneeId: who.id, assigneeName: who.name || who.username, meetingId: m.id, meetingTitle: m.title, actionItemId: a.id },
+    );
+    a.taskId = t.id;
+    await meetings.save(m);
+    res.status(201).json(t);
   }),
 );
 

@@ -81,6 +81,7 @@ function showPrompt(info) {
   if (promptWin && !promptWin.isDestroyed()) promptWin.close();
   promptWin = localWindow({ ...cornerBounds(400, 214), frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, transparent: true, focusable: true });
   promptWin.setAlwaysOnTop(true, "screen-saver");
+  promptWin.setContentProtection(true); // keep MeetMind's own pop-ups out of screen recordings
   promptWin.loadFile(page("prompt.html"));
   promptWin.once("ready-to-show", () => { promptWin.webContents.send("prompt:info", info); promptWin.showInactive(); });
   const win = promptWin;
@@ -96,6 +97,7 @@ function showWidget() {
     frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, transparent: true, focusable: true,
   });
   widgetWin.setAlwaysOnTop(true, "screen-saver");
+  widgetWin.setContentProtection(true);
   widgetWin.loadFile(page("widget.html"));
   widgetWin.once("ready-to-show", () => widgetWin.showInactive());
 }
@@ -113,7 +115,7 @@ function publicState() {
     recording: rec && {
       title: rec.title, platform: rec.platform, startedAt: rec.startedAt, elapsed: Math.round((Date.now() - rec.startedAt) / 1000),
       level: rec.level || 0, muted: rec.muted, warnings: rec.warnings, cloud: rec.live ? (rec.live.failed ? "offline" : "live") : "local",
-      endingIn: rec.endingIn ?? null, dir: rec.dir, starting: rec.starting,
+      endingIn: rec.endingIn ?? null, dir: rec.dir, starting: rec.starting, screen: Boolean(rec.vbytes),
     },
     user,
     server: settings.load().serverUrl,
@@ -130,7 +132,7 @@ async function startRecording({ title, calendar: cal, platform, trigger = "manua
   const dir = library.createSession(title, { calendar: cal || null, platform: platform || cal?.platform || "", trigger });
   rec = {
     title, calendar: cal || null, platform: platform || cal?.platform || "", trigger, dir, startedAt: Date.now(),
-    file: fs.createWriteStream(path.join(dir, "recording.webm")), bytes: 0, warnings: [], muted: false, starting: true,
+    file: fs.createWriteStream(path.join(dir, "recording.webm")), bytes: 0, vfile: null, vbytes: 0, warnings: [], muted: false, starting: true,
   };
   showWidget();
   pushState();
@@ -142,13 +144,17 @@ async function startRecording({ title, calendar: cal, platform, trigger = "manua
         const m = await cloud.createMeeting({ title, calendar: rec.calendar || (rec.platform ? { subject: title, platform: rec.platform } : null) });
         rec.cloudId = m.id;
         rec.live = new cloud.LiveUpload(m.id);
+        if (s.recordScreen && s.uploadScreen) rec.vlive = new cloud.LiveUpload(m.id, "video");
         library.writeMeta(dir, { cloudId: m.id, cloudUrl: cloud.webUrl(`#/m/${m.id}`) });
       }
     } catch (e) {
       rec.warnings.push(`Cloud unavailable — saving locally, will sync later (${e.message}).`);
     }
   }
-  ensureCaptureWindow().webContents.send("capture:start", { includeMic: s.includeMic, micDeviceId: s.micDeviceId, loopbackDeviceId: s.loopbackDeviceId });
+  ensureCaptureWindow().webContents.send("capture:start", {
+    includeMic: s.includeMic, micDeviceId: s.micDeviceId, loopbackDeviceId: s.loopbackDeviceId,
+    screen: s.recordScreen, screenQuality: s.screenQuality,
+  });
   return { ok: true };
 }
 
@@ -168,8 +174,9 @@ async function onCaptureStopped() {
   rec = null;
   if (widgetWin && !widgetWin.isDestroyed()) widgetWin.close();
   await new Promise((res) => r.file.end(res));
+  if (r.vfile) await new Promise((res) => r.vfile.end(res));
   const durationSec = Math.round((Date.now() - r.startedAt) / 1000);
-  library.writeMeta(r.dir, { status: "saved", durationSec, endedAt: new Date().toISOString(), stopReason: r.stopReason || "" });
+  library.writeMeta(r.dir, { status: "saved", durationSec, endedAt: new Date().toISOString(), stopReason: r.stopReason || "", screenBytes: r.vbytes });
   pushState();
   if (r.bytes < 2000) {
     library.writeMeta(r.dir, { status: "empty" });
@@ -180,6 +187,7 @@ async function onCaptureStopped() {
   if (!settings.load().uploadToCloud) return;
   try {
     if (r.live && (await r.live.drain())) {
+      await finishScreenUpload(r);
       await cloud.finish(r.cloudId, durationSec);
       library.writeMeta(r.dir, { status: "uploaded" });
       watchCloud(r.dir, r.cloudId);
@@ -192,6 +200,19 @@ async function onCaptureStopped() {
   pushState();
 }
 
+// Screen video must reach the server before "finish" indexes it. If the live upload
+// dropped out, resume from the last byte the server has.
+async function finishScreenUpload(r) {
+  if (!r.vlive || !r.vbytes) return;
+  try {
+    if (await r.vlive.drain(180000)) return;
+    await cloud.uploadSlices(r.cloudId, path.join(r.dir, "screen.webm"), "video", { fromByte: r.vlive.sentBytes, fromSeq: r.vlive.seq });
+  } catch (e) {
+    r.warnings.push(`Screen recording kept locally only (${e.message}).`);
+    library.writeMeta(r.dir, { screenUploadError: e.message });
+  }
+}
+
 async function syncFolder(dir, { replaceId } = {}) {
   const meta = library.readMeta(dir);
   if (!(await cloud.me())) throw new Error("Not signed in to MeetMind");
@@ -199,6 +220,7 @@ async function syncFolder(dir, { replaceId } = {}) {
   pushState();
   const m = await cloud.uploadFile(path.join(dir, "recording.webm"), {
     title: meta.title, calendar: meta.calendar || (meta.platform ? { subject: meta.title, platform: meta.platform } : null), durationSec: meta.durationSec, replaceId,
+    videoFile: settings.load().uploadScreen ? path.join(dir, "screen.webm") : null,
   });
   library.writeMeta(dir, { status: "uploaded", cloudId: m.id, cloudUrl: cloud.webUrl(`#/m/${m.id}`), uploadError: null });
   const s = settings.load();
@@ -331,6 +353,8 @@ function joinAndRecord(ev) {
 
 async function refreshCalendar() {
   try { await calendar.sync(); } catch (e) { console.error("[calendar]", e.message); }
+  // Mirror the schedule to the web app so Home shows today's meetings on any device.
+  if (user && calendar.status().connected) cloud.pushCalendar(calendar.list()).catch((e) => console.error("[calendar push]", e.message));
   updateTray();
   homeWin?.webContents.send("calendar:changed");
 }
@@ -407,6 +431,14 @@ ipcMain.on("capture:chunk", (_e, data) => {
   rec.bytes += buf.length;
   rec.file.write(buf);
   rec.live?.push(buf);
+});
+ipcMain.on("capture:vchunk", (_e, data) => {
+  if (!rec) return;
+  const buf = Buffer.from(data);
+  rec.vfile ||= fs.createWriteStream(path.join(rec.dir, "screen.webm"));
+  rec.vbytes += buf.length;
+  rec.vfile.write(buf);
+  rec.vlive?.push(buf);
 });
 ipcMain.on("capture:level", (_e, v) => { if (rec) rec.level = v; });
 ipcMain.on("capture:started", (_e, info) => {

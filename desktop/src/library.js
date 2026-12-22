@@ -36,7 +36,13 @@ function list() {
       const meta = readMeta(dir);
       if (!meta) return null;
       const rec = path.join(dir, "recording.webm");
-      return { dir, ...meta, sizeBytes: fs.existsSync(rec) ? fs.statSync(rec).size : 0, hasNotes: fs.existsSync(path.join(dir, "notes.md")) };
+      const scr = path.join(dir, "screen.webm");
+      return {
+        dir, ...meta,
+        sizeBytes: fs.existsSync(rec) ? fs.statSync(rec).size : 0,
+        screenBytes: fs.existsSync(scr) ? fs.statSync(scr).size : 0,
+        hasNotes: fs.existsSync(path.join(dir, "notes.md")),
+      };
     })
     .filter(Boolean)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));

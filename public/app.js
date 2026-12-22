@@ -22,6 +22,81 @@ let ME = null;
 const isAdmin = () => ME?.role === "admin";
 const canEdit = (m) => isAdmin() || m.ownerId === ME?.id;
 
+// ---------------------------------------------------------------------------
+// UI kit: icons, avatars, dates, toasts
+// ---------------------------------------------------------------------------
+const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3"/>',
+  check: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/>',
+  reply: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 5 5v6"/>',
+  list: '<path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+  rec: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor"/>',
+  users: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3"/>',
+  upload: '<path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+  logout: '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.8 7L3 21l2-6A8 8 0 1 1 21 12z"/>',
+  board: '<rect x="3" y="3" width="7" height="18" rx="1.5"/><rect x="14" y="3" width="7" height="11" rx="1.5"/>',
+  rows: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  tick: '<path d="m5 12 5 5 9-10" stroke-width="3"/>',
+  arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
+  screen: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  snooze: '<path d="M4 4h6l-6 7h6M14 10h6l-6 7h6"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+};
+const icon = (name) => `<i data-i="${name}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ""}</svg></i>`;
+const paintIcons = (root = document) => root.querySelectorAll("i[data-i]:empty").forEach((el) => (el.outerHTML = icon(el.dataset.i)));
+paintIcons();
+
+const AV_COLORS = ["#0e7c86", "#5b4fd6", "#1570ef", "#c11574", "#b54708", "#067647", "#6941c6", "#0b1f3a"];
+const initials = (n = "?") => n.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "?";
+const avatar = (name = "", cls = "sm") => {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `<span class="avatar ${cls}" title="${esc(name)}" style="background:${AV_COLORS[h % AV_COLORS.length]}">${esc(initials(name))}</span>`;
+};
+
+const localISO = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return localISO(d); };
+const today = () => localISO();
+function dueInfo(due, done) {
+  if (!due) return { label: "", cls: "" };
+  const t = today();
+  const diff = Math.round((new Date(`${due}T12:00:00`) - new Date(`${t}T12:00:00`)) / 864e5);
+  const label = diff === 0 ? "Today" : diff === 1 ? "Tomorrow" : diff === -1 ? "Yesterday"
+    : diff > 1 && diff < 7 ? new Date(`${due}T12:00:00`).toLocaleDateString(undefined, { weekday: "long" })
+    : new Date(`${due}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return { label, cls: done ? "" : diff < 0 ? "over" : diff === 0 ? "today" : "", diff };
+}
+const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const relDay = (iso) => {
+  const d = localISO(new Date(iso)), t = today();
+  if (d === t) return `Today ${timeOf(iso)}`;
+  if (d === addDays(t, -1)) return `Yesterday ${timeOf(iso)}`;
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+};
+
+function toast(msg, { undo, err } = {}) {
+  const el = document.createElement("div");
+  el.className = `toast ${err ? "err" : ""}`;
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? `<button>Undo</button>` : ""}`;
+  if (undo) el.querySelector("button").onclick = () => { undo(); el.remove(); };
+  $("#toasts").append(el);
+  setTimeout(() => el.remove(), undo ? 6000 : 3200);
+}
+const fail = (e) => toast(e.message || String(e), { err: true });
+
+
 function showLogin() {
   $("#login").hidden = false;
   $("#lgUser").focus();
@@ -90,22 +165,33 @@ class ChunkUploader {
 
 const pickType = (types) => types.find((t) => MediaRecorder.isTypeSupported(t)) || "";
 
+// Screen-recording presets. Meetings are mostly static slides and faces, so a low
+// frame rate with VP9 "detail" encoding keeps text sharp at a fraction of the size.
+const QUALITY = {
+  efficient: { w: 1280, h: 720, fps: 5, bps: 300_000 },
+  balanced: { w: 1920, h: 1080, fps: 10, bps: 700_000 },
+  high: { w: 3840, h: 2160, fps: 15, bps: 1_500_000 },
+};
 class Recorder {
-  constructor({ title, mic, video, onLevel, onStatus, onStop }) {
-    Object.assign(this, { title, wantMic: mic, wantVideo: video, onLevel, onStatus, onStop });
+  constructor({ title, mic, video, quality = "efficient", onLevel, onStatus, onStop }) {
+    Object.assign(this, { title, wantMic: mic, wantVideo: video, q: QUALITY[quality] || QUALITY.efficient, onLevel, onStatus, onStop });
     this.recorders = [];
     this.streams = [];
   }
 
   async start() {
     const display = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 15 },
+      video: this.wantVideo
+        ? { frameRate: { ideal: this.q.fps, max: this.q.fps }, width: { max: this.q.w }, height: { max: this.q.h } }
+        : { frameRate: { ideal: 1, max: 5 }, width: { max: 640 } },
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false },
       systemAudio: "include",
       selfBrowserSurface: "exclude",
       surfaceSwitching: "include",
     });
     this.streams.push(display);
+    const vTrack = display.getVideoTracks()[0];
+    if (vTrack && this.wantVideo) vTrack.contentHint = "detail";
     const hasMeetingAudio = display.getAudioTracks().length > 0;
 
     let mic = null;
@@ -159,7 +245,7 @@ class Recorder {
     if (this.wantVideo) {
       const vStream = new MediaStream([...display.getVideoTracks(), ...dest.stream.getAudioTracks()]);
       add("video", vStream, pickType(["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]), {
-        videoBitsPerSecond: 1_200_000, audioBitsPerSecond: 64000,
+        videoBitsPerSecond: this.q.bps, audioBitsPerSecond: 64000,
       });
     }
 
@@ -213,9 +299,16 @@ function renderRecorder() {
   if (!CONFIG.transcriptionReady) setStatus(CONFIG.transcription === "deepgram" ? "DEEPGRAM_API_KEY is not set on the server — recordings will be saved, and transcribed once you add the key and click Re-run." : "Transcription is not configured on the server — recordings will be saved but not transcribed.", true);
   if (!navigator.mediaDevices?.getDisplayMedia) setStatus("This browser cannot capture meeting audio. Use Chrome or Edge on desktop.", true);
 
+  $("#optVideo").checked = pref("recVideo") === "1";
+  $("#optQuality").value = pref("recQuality") || "efficient";
+  $("#qualityWrap").hidden = !$("#optVideo").checked;
+  $("#optVideo").onchange = () => { pref("recVideo", $("#optVideo").checked ? "1" : "0"); $("#qualityWrap").hidden = !$("#optVideo").checked; };
+  $("#optQuality").onchange = () => pref("recQuality", $("#optQuality").value);
   let timer;
   const syncUi = () => {
     const on = !!recorder && !recorder.stopping;
+    $("#recCta").classList.toggle("live", on);
+    $("#recCtaLabel").textContent = on ? "Recording" : "Record";
     root.classList.toggle("recording", on);
     label.textContent = on ? "Stop & process" : "Start recording";
     clearInterval(timer);
@@ -230,9 +323,10 @@ function renderRecorder() {
       title: $("#recTitle").value,
       mic: $("#optMic").checked,
       video: $("#optVideo").checked,
+      quality: $("#optQuality").value,
       onLevel: (v) => { const bar = $("#meterBar"); if (bar) bar.style.width = `${v * 100}%`; },
       onStatus: (t, err) => document.contains(status) && setStatus(t, err),
-      onStop: async (m) => { recorder = null; clearInterval(timer); await refreshList(); location.hash = `#/m/${m.id}`; },
+      onStop: async (m) => { recorder = null; clearInterval(timer); $("#recCta").classList.remove("live"); $("#recCtaLabel").textContent = "Record"; await refreshList(); location.hash = `#/m/${m.id}`; },
     });
     try {
       await r.start();
@@ -255,15 +349,17 @@ async function renderMeeting(id) {
   try { m = await api(`/meetings/${id}`); } catch { main.innerHTML = `<p class="empty">Meeting not found.</p>`; return; }
   const busy = ["recording", "transcribing", "summarizing"].includes(m.status);
   const s = m.summary;
-  const media = m.media.video ? `<video id="player" controls preload="metadata" src="/api/meetings/${m.id}/media/video"></video>`
+  const media = m.media.video ? `<video id="player" controls preload="metadata" playsinline src="/api/meetings/${m.id}/media/video"></video>
+      <div class="muted small" style="margin-top:6px">${icon("screen")} Screen recording${m.videoBytes ? ` · ${(m.videoBytes / 1048576).toFixed(1)} MB` : ""}${m.media.audio ? ` · <a href="/api/meetings/${m.id}/media/audio" target="_blank">audio only</a>` : ""}</div>`
     : m.media.audio ? `<audio id="player" controls preload="metadata" src="/api/meetings/${m.id}/media/audio"></audio>` : "";
   main.innerHTML = `
+    <div class="crumbs"><a href="#/meetings">← Meetings</a></div>
     <div class="head">
       <div>
         <h1 contenteditable="${canEdit(m)}" spellcheck="false" id="title">${esc(m.title)}</h1>
-        <div class="muted">${new Date(m.createdAt).toLocaleString()} · ${fmt(m.durationSec)} · <span class="pill ${m.status}">${m.status}</span>
-          · ${esc(m.ownerName || "Administrator")}${m.ownerId === ME?.id ? " (you)" : ""}
-          ${canEdit(m) ? `<label class="share"><input type="checkbox" id="shareTgl" ${m.shared ? "checked" : ""}/> Shared with team</label>` : m.shared ? ` · <span class="pill">shared</span>` : ""}</div>
+        <div class="meta-line">${new Date(m.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · ${fmt(m.durationSec)} <span class="pill ${m.status}">${m.status}</span>
+          · ${avatar(m.ownerName || "Administrator", "xs")} ${esc(m.ownerName || "Administrator")}${m.ownerId === ME?.id ? " (you)" : ""}
+          ${canEdit(m) ? `<label class="switch share"><input type="checkbox" id="shareTgl" ${m.shared ? "checked" : ""}/><span></span>Shared with team</label>` : m.shared ? ` · <span class="pill">shared</span>` : ""}</div>
       </div>
       <div class="actions">
         <button class="btn" id="copyClaude" ${m.transcript ? "" : "disabled"}>Copy for Claude</button>
@@ -287,7 +383,7 @@ async function renderMeeting(id) {
     </div>
     <div class="pane" id="p-notes"><div class="card ai-box" id="aiBox"></div>${notesHtml(m)}</div>
     <div class="pane" id="p-transcript" hidden>
-      <input class="search" id="tq" placeholder="Search transcript…" style="width:100%;margin:14px 0;background:#fff;color:inherit;border-color:var(--line)" />
+      <input class="input" id="tq" placeholder="Search transcript…" style="margin:14px 0" />
       <div id="segs"></div>
     </div>
     <div class="pane" id="p-ask" hidden>
@@ -301,6 +397,13 @@ async function renderMeeting(id) {
   }));
 
   const player = $("#player");
+  // MediaRecorder WebM has no duration header: probe once so the scrubber works.
+  player?.addEventListener("loadedmetadata", function fix() {
+    if (player.duration !== Infinity) return;
+    player.removeEventListener("loadedmetadata", fix);
+    player.currentTime = 1e101;
+    player.addEventListener("durationchange", () => { player.currentTime = 0; }, { once: true });
+  });
   const seek = (sec) => { if (player) { player.currentTime = sec; player.play(); } };
   main.querySelectorAll("[data-seek]").forEach((el) => (el.onclick = () => seek(Number(el.dataset.seek))));
 
@@ -312,7 +415,7 @@ async function renderMeeting(id) {
     const rx = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") : null;
     $("#segs").innerHTML = segs.length
       ? segs.filter((x) => !rx || x.text.match(rx)).map((x) => `
-        <div class="seg" data-start="${x.start}"><span class="ts" data-seek="${x.start}">${fmt(x.start)}</span>
+        <div class="segl" data-start="${x.start}"><span class="ts" data-seek="${x.start}">${fmt(x.start)}</span>
         <span class="sp">${esc(segText(m, x))}</span><span class="tx">${rx ? esc(x.text).replace(rx, (w) => `<mark>${w}</mark>`) : esc(x.text)}</span></div>`).join("")
       : `<p class="empty">No transcript yet.</p>`;
     $("#segs").querySelectorAll("[data-seek]").forEach((el) => (el.onclick = () => seek(Number(el.dataset.seek))));
@@ -321,7 +424,7 @@ async function renderMeeting(id) {
   $("#tq").oninput = (e) => drawSegs(e.target.value.trim());
   player?.addEventListener("timeupdate", () => {
     let current;
-    document.querySelectorAll(".seg").forEach((el) => { el.classList.remove("now"); if (Number(el.dataset.start) <= player.currentTime) current = el; });
+    document.querySelectorAll(".segl").forEach((el) => { el.classList.remove("now"); if (Number(el.dataset.start) <= player.currentTime) current = el; });
     current?.classList.add("now");
   });
 
@@ -441,7 +544,9 @@ function actionItemsUI(box, m, editable, onChange) {
         <div class="ai-t"><span class="txt" ${editable ? 'contenteditable="true"' : ""}>${esc(a.text)}</span>
           <div class="d">${a.owner ? `<b class="own" ${editable ? 'contenteditable="true"' : ""}>${esc(a.owner)}</b>` : editable ? `<b class="own muted" contenteditable="true" data-ph="1">+ owner</b>` : "Unassigned"}
           ${a.due ? ` · due ${esc(a.due)}` : ""}${a.at != null ? ` · <span class="topic" data-seek="${a.at}">${fmt(a.at)}</span>` : ""}
-          ${a.source === "auto" ? ` · <span class="muted" title="Found automatically in the transcript — edit or delete freely">auto</span>` : ""}</div></div>
+          ${a.source === "auto" ? ` · <span class="muted" title="Found automatically in the transcript — edit or delete freely">auto</span>` : ""}
+          ${a.taskId ? ` · <a class="tagx" href="#/tasks">${icon("check")} on task list</a>` : ""}</div></div>
+        ${editable && !a.taskId && !a.done ? `<button class="btn sm mk" title="Add to someone's task list">${icon("arrow")}Task</button>` : ""}
         ${editable ? `<button class="x" title="Delete">×</button>` : ""}</div>`).join("")}
       ${editable && m.transcript ? `<form class="ai-add"><input placeholder="Add an action item…" /><input class="own-in" placeholder="Owner" list="ownerList" /><datalist id="ownerList">${owners().map((o) => `<option value="${esc(o)}">`).join("")}</datalist><button class="btn sm">Add</button></form>` : ""}`;
     box.querySelectorAll(".ai").forEach((row) => {
@@ -456,6 +561,17 @@ function actionItemsUI(box, m, editable, onChange) {
         own.onkeydown = (e) => e.key === "Enter" && (e.preventDefault(), own.blur());
         own.onblur = () => { const v = own.textContent.trim(); if (v !== (a.owner || "")) { a.owner = v; save(); } else draw(); };
         row.querySelector(".x").onclick = () => { items = items.filter((x) => x !== a); save(); };
+        const mk = row.querySelector(".mk");
+        if (mk) mk.onclick = async () => {
+          try {
+            const t = await api(`/meetings/${m.id}/action-items/${a.id}/task`, { method: "POST", body: {} });
+            a.taskId = t.id;
+            m.actionItems = items;
+            toast(`Added to ${t.assigneeId === ME.id ? "your" : `${t.assigneeName}'s`} tasks`);
+            refreshCounts();
+            draw();
+          } catch (e) { fail(e); }
+        };
       }
       row.querySelectorAll("[data-seek]").forEach((el) => (el.onclick = () => { const p = $("#player"); if (p) { p.currentTime = Number(el.dataset.seek); p.play(); } }));
     });
@@ -496,24 +612,6 @@ function notesHtml(m) {
 // ---------------------------------------------------------------------------
 // Sidebar, dialogs, routing
 // ---------------------------------------------------------------------------
-async function refreshList() {
-  meetingsCache = await api("/meetings");
-  drawList();
-}
-function drawList() {
-  const q = $("#search").value.toLowerCase();
-  const current = location.hash.split("/")[2];
-  $("#list").innerHTML = meetingsCache
-    .filter((m) => !q || `${m.title} ${m.summary?.summary || ""}`.toLowerCase().includes(q))
-    .map((m) => `<a class="item ${m.id === current ? "active" : ""}" href="#/m/${m.id}">
-      <div class="t">${esc(m.title)}</div>
-      <div class="m">${new Date(m.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })} · ${fmt(m.durationSec)}
-      ${m.calendar?.platform ? `<span class="tag">${esc(m.calendar.platform)}</span>` : ""}
-      ${m.ownerId !== ME?.id ? `· ${esc((m.ownerName || "").split(" ")[0])}` : m.shared ? "· shared" : ""}
-      ${m.status !== "ready" ? `<span class="pill ${m.status}">${m.status}</span>` : ""}</div></a>`)
-    .join("") || `<p class="muted" style="padding:10px;font-size:13px">No meetings yet.</p>`;
-}
-
 function dialog(html) {
   $("#dlgBody").innerHTML = html;
   $("#dlg").showModal();
@@ -627,7 +725,7 @@ async function renderActions() {
   }
   main.innerHTML = `
     <div class="head"><div><h1>Action items</h1><div class="muted">Every follow-up from your meetings in one place.</div></div>
-      <div class="actions seg-ctl">${["open", "done", "all"].map((f) => `<button class="btn ${f === filter ? "primary" : ""}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join("")}</div></div>
+      <div class="seg">${["open", "done", "all"].map((f) => `<button class="${f === filter ? "on" : ""}" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join("")}</div></div>
     ${rows.length ? [...byMeeting.values()].map((list) => `
       <div class="card" style="margin-top:16px"><h2 style="margin-top:0"><a href="#/m/${list[0].meetingId}">${esc(list[0].meetingTitle)}</a>
         <span class="muted" style="text-transform:none;letter-spacing:0">· ${new Date(list[0].meetingAt).toLocaleDateString()}</span></h2>
@@ -701,18 +799,562 @@ $("#importBtn").onclick = () => {
   };
 };
 
-$("#newBtn").onclick = () => (location.hash = "#/");
-$("#search").oninput = drawList;
+// ---------------------------------------------------------------------------
+// Workspace data
+// ---------------------------------------------------------------------------
+let MEMBERS = [];
+let tasksCache = [];
+const memberById = (id) => MEMBERS.find((u) => u.id === id);
 
+async function refreshList() {
+  meetingsCache = await api("/meetings");
+}
+async function refreshCounts() {
+  try {
+    tasksCache = await api("/tasks?scope=mine");
+    const open = tasksCache.filter((t) => t.status !== "done");
+    const t = today();
+    const tasksOpen = open.filter((x) => x.kind === "task");
+    const overdue = tasksOpen.some((x) => x.due && x.due < t);
+    $("#cntTasks").textContent = tasksOpen.length || "";
+    $("#cntTasks").classList.toggle("hot", overdue);
+    const fuDue = open.filter((x) => x.kind === "followup" && x.due && x.due <= t).length;
+    $("#cntFollow").textContent = fuDue || "";
+    $("#cntFollow").classList.toggle("hot", fuDue > 0);
+  } catch { /* signed out */ }
+}
+
+// ---- Quick-add parsing: "Send deck to Acme @priya friday !high" -------------
+const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+function parseQuick(text) {
+  let title = ` ${text} `;
+  const out = {};
+  const take = (rx, fn) => { title = title.replace(rx, (...m) => { fn(...m); return " "; }); };
+  take(/\s@([\w.-]+)/, (_, who) => {
+    const w = who.toLowerCase();
+    const u = MEMBERS.find((x) => x.username === w || x.name.toLowerCase().split(/\s+/)[0] === w || x.name.toLowerCase().replace(/\s+/g, "") === w);
+    if (u) { out.assigneeId = u.id; out.assigneeName = u.name; } else out.person = who;
+  });
+  take(/\s!(high|h|1|urgent|medium|med|m|2|low|l|3)\b/i, (_, p) => (out.priority = /^(h|1|high|urgent)$/i.test(p) ? "high" : /^(l|3|low)$/i.test(p) ? "low" : "medium"));
+  take(/\s#(fu|follow-?up)\b/i, () => (out.kind = "followup"));
+  take(/\s(today|tonight|eod)\b/i, () => (out.due = today()));
+  take(/\s(tomorrow|tmr|tmrw)\b/i, () => (out.due = addDays(today(), 1)));
+  take(/\snext week\b/i, () => (out.due = addDays(today(), 7)));
+  take(/\sin (\d{1,2}) days?\b/i, (_, n) => (out.due = addDays(today(), Number(n))));
+  take(/\s(\d{4}-\d{2}-\d{2})\b/, (_, d) => (out.due = d));
+  take(/\s(?:on |by )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b/i, (_, d) => {
+    const i = DAYS.findIndex((x) => x.startsWith(d.toLowerCase()));
+    const n = new Date().getDay();
+    out.due = addDays(today(), ((i - n + 7) % 7) || 7);
+  });
+  out.title = title.replace(/\s+/g, " ").trim();
+  if (!out.kind && /^(follow[- ]?up|get back to|reply to|call|email|ping)\b/i.test(out.title)) out.kind = "followup";
+  return out;
+}
+
+async function createTask(input, { quiet } = {}) {
+  const t = await api("/tasks", { method: "POST", body: input });
+  if (!quiet) toast(`${t.kind === "followup" ? "Follow-up" : "Task"} added${t.assigneeId !== ME.id ? ` for ${t.assigneeName}` : ""}`);
+  refreshCounts();
+  return t;
+}
+async function setTask(t, patch, { undoable } = {}) {
+  const before = { ...t };
+  const r = await api(`/tasks/${t.id}`, { method: "PATCH", body: patch });
+  Object.assign(t, r);
+  refreshCounts();
+  if (undoable) toast(undoable, { undo: async () => { await api(`/tasks/${t.id}`, { method: "PATCH", body: { status: before.status, due: before.due } }); route(); } });
+  return r;
+}
+
+// ---- Task row / card markup ----------------------------------------------------
+function taskMeta(t, { showAssignee = true } = {}) {
+  const d = dueInfo(t.due, t.status === "done");
+  return [
+    t.priority && t.priority !== "medium" ? `<span class="chip"><span class="prio ${t.priority}"></span>${t.priority}</span>` : "",
+    d.label ? `<span class="chip ${d.cls}">${icon("cal")}${d.label}</span>` : "",
+    t.kind === "followup" && t.person ? `<span class="chip">${icon("user")}${esc(t.person)}</span>` : "",
+    t.meetingId ? `<a class="tagx" href="#/m/${t.meetingId}" onclick="event.stopPropagation()">${esc(t.meetingTitle || "Meeting")}</a>` : "",
+    t.status === "doing" ? `<span class="pill" style="background:var(--blue-2);color:var(--blue)">In progress</span>` : "",
+    showAssignee && t.assigneeId && t.assigneeId !== ME.id ? `<span class="chip">${avatar(t.assigneeName, "xs")}${esc(t.assigneeName.split(" ")[0])}</span>` : "",
+  ].join("");
+}
+const tickBtn = (t) => `<button class="tick ${t.status === "done" ? "on" : ""}" data-tick="${t.id}" title="${t.status === "done" ? "Reopen" : "Mark done"}">${ICONS.tick ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">${ICONS.tick}</svg>` : ""}</button>`;
+const taskRow = (t, opts) => `<div class="trow ${t.status === "done" ? "done" : ""}" data-task="${t.id}">${tickBtn(t)}
+  <div class="tt"><b>${esc(t.title)}</b><div class="meta">${taskMeta(t, opts)}</div></div></div>`;
+
+function bindTaskRows(root, list, rerender) {
+  root.querySelectorAll("[data-tick]").forEach((b) => (b.onclick = async (e) => {
+    e.stopPropagation();
+    const t = list.find((x) => x.id === b.dataset.tick);
+    const done = t.status !== "done";
+    b.classList.toggle("on", done);
+    b.closest(".trow")?.classList.toggle("done", done);
+    try { await setTask(t, { status: done ? "done" : "todo" }, { undoable: done ? "Marked done" : "" }); setTimeout(rerender, done ? 350 : 0); } catch (err) { fail(err); }
+  }));
+  root.querySelectorAll("[data-task]").forEach((r) => (r.onclick = () => openTask(list.find((x) => x.id === r.dataset.task), rerender)));
+}
+
+// ---------------------------------------------------------------------------
+// Task drawer (create / edit tasks and follow-ups)
+// ---------------------------------------------------------------------------
+function closeDrawer() { if ($("#drawer").hidden) return; $("#drawer").hidden = true; document.activeElement?.blur(); }
+$("#drawer").onclick = (e) => e.target.id === "drawer" && closeDrawer();
+
+function openTask(t, after) {
+  const isNew = !t?.id;
+  t = { kind: "task", status: "todo", priority: "medium", due: "", visibility: "team", assigneeId: ME.id, notes: "", ...t };
+  const opt = (v, cur, label = v) => `<option value="${v}" ${v === cur ? "selected" : ""}>${label}</option>`;
+  const box = $("#drawerBox");
+  box.innerHTML = `
+    <div class="drawer-h"><div class="seg" id="dKind">${["task", "followup"].map((k) => `<button type="button" data-k="${k}" class="${t.kind === k ? "on" : ""}">${icon(k === "task" ? "check" : "reply")}${k === "task" ? "Task" : "Follow-up"}</button>`).join("")}</div>
+      <h3></h3><button class="icon-btn" id="dClose" title="Close (Esc)">${icon("x")}</button></div>
+    <form class="drawer-b" id="dForm">
+      <input class="input title-in" id="dTitle" placeholder="${t.kind === "followup" ? "e.g. Send revised pricing to Acme" : "What needs to get done?"}" value="${esc(t.title || "")}" required />
+      <div class="fu-only two" ${t.kind === "followup" ? "" : "hidden"}>
+        <label class="field"><span>With whom</span><input id="dPerson" placeholder="Name / company" value="${esc(t.person || "")}" /></label>
+        <label class="field"><span>Email or phone</span><input id="dContact" placeholder="name@company.com" value="${esc(t.contact || "")}" /></label>
+      </div>
+      <div class="two">
+        <label class="field"><span>Assignee</span><select id="dAssignee">${MEMBERS.map((u) => opt(u.id, t.assigneeId, esc(u.name) + (u.id === ME.id ? " (me)" : ""))).join("")}</select></label>
+        <label class="field"><span>Due</span><input type="date" id="dDue" value="${esc(t.due || "")}" /></label>
+        <label class="field"><span>Priority</span><select id="dPrio">${opt("high", t.priority, "High")}${opt("medium", t.priority, "Medium")}${opt("low", t.priority, "Low")}</select></label>
+        <label class="field"><span>Status</span><select id="dStatus">${opt("todo", t.status, "To do")}${opt("doing", t.status, "In progress")}${opt("done", t.status, "Done")}</select></label>
+        <label class="field fu-only" ${t.kind === "followup" ? "" : "hidden"}><span>Channel</span><select id="dChannel">${["email", "call", "message", "meeting"].map((c) => opt(c, t.channel || "email", c[0].toUpperCase() + c.slice(1))).join("")}</select></label>
+        <label class="field"><span>Visible to</span><select id="dVis">${opt("team", t.visibility, "Team")}${opt("private", t.visibility, "Only assignee & me")}</select></label>
+      </div>
+      <label class="field"><span>Notes</span><textarea id="dNotes" placeholder="Context, links, next steps…">${esc(t.notes || "")}</textarea></label>
+      ${t.meetingId ? `<a class="linked" href="#/m/${t.meetingId}">${icon("video")}<span>From meeting <b>${esc(t.meetingTitle || "")}</b></span></a>` : ""}
+      ${!isNew ? `<p class="muted small">Created by ${esc(t.creatorName || "")} · ${new Date(t.createdAt).toLocaleString()}${t.completedAt ? ` · done ${new Date(t.completedAt).toLocaleDateString()}` : ""}</p>` : ""}
+    </form>
+    <div class="drawer-f">
+      ${!isNew && (isAdmin() || t.creatorId === ME.id) ? `<button class="btn ghost danger" id="dDel">Delete</button>` : ""}
+      ${!isNew && t.kind === "followup" ? `<button class="btn ghost" id="dMail">${icon("mail")}Draft</button>` : ""}
+      <span class="sp"></span>
+      <button class="btn" id="dCancel">Cancel</button>
+      <button class="btn primary" id="dSave">${isNew ? "Create" : "Save"} <kbd style="background:transparent;color:#fff;border-color:rgba(255,255,255,.4)">⌘↵</kbd></button>
+    </div>`;
+  $("#drawer").hidden = false;
+  setTimeout(() => $("#dTitle").focus(), 30);
+  let kind = t.kind;
+  box.querySelectorAll("#dKind button").forEach((b) => (b.onclick = () => {
+    kind = b.dataset.k;
+    box.querySelectorAll("#dKind button").forEach((x) => x.classList.toggle("on", x === b));
+    box.querySelectorAll(".fu-only").forEach((x) => (x.hidden = kind !== "followup"));
+  }));
+  const save = async () => {
+    const body = {
+      title: $("#dTitle").value, kind, assigneeId: $("#dAssignee").value, due: $("#dDue").value, priority: $("#dPrio").value,
+      status: $("#dStatus").value, visibility: $("#dVis").value, notes: $("#dNotes").value,
+      person: $("#dPerson").value, contact: $("#dContact").value, channel: $("#dChannel").value,
+    };
+    if (!body.title.trim()) return $("#dTitle").focus();
+    try {
+      if (isNew) await createTask(body);
+      else { await setTask(t, body); toast("Saved"); }
+      closeDrawer();
+      (after || route)();
+    } catch (e) { fail(e); }
+  };
+  $("#dForm").onsubmit = (e) => { e.preventDefault(); save(); };
+  $("#dSave").onclick = save;
+  $("#dCancel").onclick = closeDrawer;
+  $("#dClose").onclick = closeDrawer;
+  box.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } };
+  if ($("#dDel")) $("#dDel").onclick = async () => {
+    if (!confirm(`Delete “${t.title}”?`)) return;
+    try { await api(`/tasks/${t.id}`, { method: "DELETE" }); closeDrawer(); toast("Deleted"); refreshCounts(); (after || route)(); } catch (e) { fail(e); }
+  };
+  if ($("#dMail")) $("#dMail").onclick = () => draftFollowup(t);
+}
+$("#newTaskBtn").onclick = () => openTask();
+
+// Follow-up helpers: mail draft / Claude draft
+function draftFollowup(t) {
+  const subject = `Following up${t.meetingTitle ? `: ${t.meetingTitle}` : ""}`;
+  const body = `Hi ${(t.person || "").split(" ")[0] || "there"},\n\n${t.title}.\n\n${t.notes ? `${t.notes}\n\n` : ""}Best,\n${ME.name || ME.username}`;
+  const to = /@/.test(t.contact || "") ? t.contact : "";
+  location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+async function claudeFollowup(t) {
+  let context = "";
+  if (t.meetingId) {
+    try {
+      const m = await api(`/meetings/${t.meetingId}`);
+      context = m.summary?.summary
+        ? `\n\nMeeting notes (${m.title}):\n${m.summary.summary}\nDecisions: ${(m.summary.decisions || []).join("; ")}`
+        : m.transcript ? `\n\nMeeting transcript excerpt (${m.title}):\n${m.transcript.segments.map((x) => x.text).join(" ").slice(0, 3500)}` : "";
+    } catch { /* meeting not visible */ }
+  }
+  const prompt = `Draft a short, warm and professional follow-up ${t.channel === "message" ? "chat message" : "email"} to ${t.person || "the client"}.\nPurpose: ${t.title}.${t.notes ? `\nNotes: ${t.notes}` : ""}${context}\n\nKeep it under 150 words with a clear next step.`;
+  window.open(`https://claude.ai/new?q=${encodeURIComponent(prompt)}`, "_blank");
+}
+
+// ---------------------------------------------------------------------------
+// Home — "My day"
+// ---------------------------------------------------------------------------
+async function renderHome() {
+  main.innerHTML = `<div class="hello"><div><h1>…</h1></div></div>`;
+  let h;
+  try { h = await api(`/home?today=${today()}`); } catch (e) { main.innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
+  if (!location.hash.match(/^#?\/?$/)) return; // navigated away while loading
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const first = (ME.name || ME.username).split(" ")[0];
+  const s = h.stats;
+  const t = today();
+  const now = Date.now();
+  const events = (h.calendar.events || []).filter((e) => localISO(new Date(e.start)) === t).sort((a, b) => a.start.localeCompare(b.start));
+  const upcoming = (h.calendar.events || []).filter((e) => Date.parse(e.start) > now && localISO(new Date(e.start)) !== t).sort((a, b) => a.start.localeCompare(b.start)).slice(0, 3);
+  const evRow = (e) => {
+    const live = Date.parse(e.start) <= now && now <= Date.parse(e.end);
+    const past = Date.parse(e.end) < now;
+    return `<div class="ev ${live ? "now" : ""} ${past ? "past" : ""}">
+      <div class="t"><b>${timeOf(e.start)}</b>${localISO(new Date(e.start)) !== t ? new Date(e.start).toLocaleDateString(undefined, { weekday: "short" }) : timeOf(e.end)}</div><div class="rail"></div>
+      <div class="s"><b>${esc(e.subject)}</b><small>${live ? `<span class="live-dot">● LIVE · </span>` : ""}${e.platform ? `${esc(e.platform)} · ` : ""}${e.attendees?.length ? `${e.attendees.length} people` : esc(e.organizer || "")}</small></div>
+      <div>${e.joinUrl && !past ? `<a class="btn sm ${live ? "primary" : ""}" href="${esc(e.joinUrl)}" target="_blank" rel="noopener">Join</a>` : ""}</div></div>`;
+  };
+  const openTasks = h.tasks.slice(0, 7);
+  const kpi = (k, v, cls, href, ic, bar) => `<a class="kpi ${cls}" href="${href}"><div class="k">${icon(ic)}${k}</div><div class="v">${v}</div>${bar != null ? `<div class="bar"><span style="width:${Math.min(100, bar)}%"></span></div>` : ""}</a>`;
+  const total = s.doneThisWeek + s.open;
+  main.innerHTML = `
+    <div class="hello"><div><h1>${greet}, ${esc(first)}</h1>
+      <p class="muted">${new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })} · ${events.length ? `${events.length} meeting${events.length > 1 ? "s" : ""} today` : "no meetings on your calendar today"}${s.dueToday ? ` · ${s.dueToday} task${s.dueToday > 1 ? "s" : ""} due` : ""}</p></div>
+      <div class="actions"><button class="btn" id="hFollow">${icon("reply")}New follow-up</button><a class="btn primary" href="#/record">${icon("rec")}Record now</a></div></div>
+    <div class="kpis">
+      ${kpi("Due today", s.dueToday, s.dueToday ? "warn" : "", "#/tasks", "cal")}
+      ${kpi("Overdue", s.overdue, s.overdue ? "alert" : "", "#/tasks", "clock")}
+      ${kpi("Follow-ups due", s.followupsDue, s.followupsDue ? "warn" : "", "#/followups", "reply")}
+      ${kpi("Done this week", s.doneThisWeek, "", "#/tasks", "check", total ? (s.doneThisWeek / total) * 100 : 0)}
+      ${kpi("Meetings · 7 days", s.meetingsThisWeek, "", "#/meetings", "video")}
+      ${kpi("Hours recorded", s.hoursThisWeek, "", "#/meetings", "clock")}
+    </div>
+    <form class="quick" id="hQuick">${icon("plus")}<input id="hQuickIn" placeholder="Add a task — try “Send proposal to Acme @rahul friday !high”" autocomplete="off" /><button class="btn primary sm">Add</button></form>
+    <div class="home-grid">
+      <div class="col">
+        <section class="panel"><div class="panel-h"><h3>${icon("cal")}Today's schedule</h3>${h.calendar.syncedAt ? `<span class="muted small">synced ${relDay(h.calendar.syncedAt)}</span>` : ""}</div>
+          <div class="panel-b agenda">${events.length ? events.map(evRow).join("") : h.calendar.syncedAt ? `<div class="empty-s"><b>Clear calendar today</b>Time for deep work.</div>` : `<div class="empty-s"><b>Bring your calendar in</b>Install the MeetMind desktop app and add your Outlook / Teams calendar — your schedule appears here and meetings are recorded automatically.<br/><br/><a class="btn sm" href="https://github.com/solutionconsulting2026-arch/MeetMind/releases" target="_blank" rel="noopener">Get the desktop app</a></div>`}
+          ${upcoming.length ? `<div class="group-h" style="margin:8px -18px 0;padding-left:18px">Next up</div>${upcoming.map(evRow).join("")}` : ""}</div></section>
+        <section class="panel"><div class="panel-h"><h3>${icon("check")}My tasks</h3><a href="#/tasks">View all ${s.open > 7 ? `(${h.tasks.length})` : ""} →</a></div>
+          <div class="panel-b flush" id="hTasks">${openTasks.length ? openTasks.map((x) => taskRow(x)).join("") : `<div class="empty-s"><b>You're all caught up</b>Add a task above, or turn meeting action items into tasks.</div>`}</div></section>
+      </div>
+      <div class="col">
+        <section class="panel"><div class="panel-h"><h3>${icon("reply")}Follow-ups</h3><a href="#/followups">All →</a></div>
+          <div class="panel-b flush" id="hFu">${h.followups.length ? h.followups.slice(0, 5).map((x) => taskRow(x)).join("") : `<div class="empty-s"><b>No follow-ups pending</b>Promises made in meetings show up here.</div>`}</div></section>
+        <section class="panel"><div class="panel-h"><h3>${icon("video")}Recent meetings</h3><a href="#/meetings">Library →</a></div>
+          <div class="panel-b">${h.recent.length ? h.recent.map((m) => `<a class="mrow" href="#/m/${m.id}"><span class="ic">${icon(m.media?.video ? "screen" : "video")}</span>
+            <span class="s"><b>${esc(m.title)}</b><small>${relDay(m.createdAt)} · ${fmt(m.durationSec)}${m.ownerId !== ME.id ? ` · ${esc((m.ownerName || "").split(" ")[0])}` : ""}</small></span>
+            ${m.status !== "ready" ? `<span class="pill ${m.status}">${m.status}</span>` : ""}</a>`).join("") : `<div class="empty-s"><b>No meetings yet</b>Record your first one — it takes one click.</div>`}</div></section>
+        ${h.unassignedActions.length ? `<section class="panel"><div class="panel-h"><h3>${icon("list")}Action items to assign</h3><a href="#/actions">All →</a></div>
+          <div class="panel-b">${h.unassignedActions.slice(0, 5).map((a) => `<div class="ai" style="align-items:center"><div class="ai-t">${esc(a.text)}<div class="d">${a.owner ? `<b>${esc(a.owner)}</b> · ` : ""}<a class="tagx" href="#/m/${a.meetingId}">${esc(a.meetingTitle)}</a></div></div>
+            <button class="btn sm mk" data-mk="${a.meetingId}|${a.id}">${icon("arrow")}Task</button></div>`).join("")}</div></section>` : ""}
+      </div>
+    </div>`;
+  const rerender = () => location.hash.match(/^#?\/?$/) && renderHome();
+  bindTaskRows($("#hTasks"), h.tasks, rerender);
+  bindTaskRows($("#hFu"), h.followups, rerender);
+  $("#hFollow").onclick = () => openTask({ kind: "followup" }, rerender);
+  $("#hQuick").onsubmit = async (e) => {
+    e.preventDefault();
+    const p = parseQuick($("#hQuickIn").value);
+    if (!p.title) return;
+    try { await createTask(p); rerender(); } catch (err) { fail(err); }
+  };
+  main.querySelectorAll("[data-mk]").forEach((b) => (b.onclick = async () => {
+    const [mid, aid] = b.dataset.mk.split("|");
+    try { const t = await api(`/meetings/${mid}/action-items/${aid}/task`, { method: "POST", body: {} }); toast(`Task created for ${t.assigneeName}`); refreshCounts(); rerender(); } catch (err) { fail(err); }
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Tasks — list & board
+// ---------------------------------------------------------------------------
+const pref = (k, v) => (v === undefined ? localStorage.getItem(`mm.${k}`) : localStorage.setItem(`mm.${k}`, v));
+async function renderTasks(kind = "task") {
+  const isFu = kind === "followup";
+  const view = isFu ? "cards" : pref("taskView") || "list";
+  const scope = pref(`${kind}Scope`) || "mine";
+  main.innerHTML = `
+    <div class="page-head"><div><h1>${isFu ? "Follow-ups" : "Tasks"}</h1><p class="muted">${isFu ? "Every promise to get back to someone — never drop the ball." : "Your work and your team's, in one place. Action items from meetings land here automatically."}</p></div>
+      <div class="actions"><button class="btn primary" id="tNew">${icon("plus")}New ${isFu ? "follow-up" : "task"}</button></div></div>
+    <form class="quick" id="tQuick">${icon("plus")}<input id="tQuickIn" placeholder="${isFu ? "Follow up with @client about the renewal tomorrow" : "Add a task…  @person  friday  !high"}" autocomplete="off" /><button class="btn primary sm">Add</button></form>
+    <div class="quick-hint">Shortcuts: <code>@name</code> assign · <code>today</code> <code>tomorrow</code> <code>fri</code> <code>next week</code> due · <code>!high</code> priority${isFu ? "" : " · <code>#fu</code> follow-up"}</div>
+    <div class="toolbar">
+      <div class="seg" id="tScope">${[["mine", "Assigned to me"], ["created", "Created by me"], ["all", "Team"]].map(([k, l]) => `<button class="${scope === k ? "on" : ""}" data-s="${k}">${l}</button>`).join("")}</div>
+      <input class="input" id="tFilter" placeholder="Filter…" />
+      <span class="grow"></span>
+      <label class="switch small"><input type="checkbox" id="tDone" ${pref("showDone") === "1" ? "checked" : ""} /><span></span>Show done</label>
+      ${isFu ? "" : `<div class="seg" id="tView"><button class="${view === "list" ? "on" : ""}" data-v="list">${icon("rows")}List</button><button class="${view === "board" ? "on" : ""}" data-v="board">${icon("board")}Board</button></div>`}
+    </div>
+    <div id="tBody"><div class="empty-s">Loading…</div></div>`;
+  let list = [];
+  const draw = () => {
+    const q = $("#tFilter").value.toLowerCase();
+    const showDone = $("#tDone").checked;
+    const rows = list.filter((t) => t.kind === kind && (!q || `${t.title} ${t.person || ""} ${t.assigneeName} ${t.meetingTitle || ""}`.toLowerCase().includes(q)));
+    const body = $("#tBody");
+    const showAssignee = scope !== "mine";
+    if (isFu) return drawFollowups(body, rows, showDone, draw, load);
+    if (view === "board") return drawBoard(body, rows, showAssignee, load);
+    const t = today();
+    const groups = [
+      ["Overdue", (x) => x.due && x.due < t, "over"],
+      ["Today", (x) => x.due === t],
+      ["Next 7 days", (x) => x.due > t && x.due <= addDays(t, 7)],
+      ["Later", (x) => x.due > addDays(t, 7)],
+      ["No date", (x) => !x.due],
+    ];
+    const open = rows.filter((x) => x.status !== "done");
+    const done = rows.filter((x) => x.status === "done").sort((a, b) => (b.completedAt || "").localeCompare(a.completedAt || ""));
+    let html = "";
+    for (const [label, fn, cls] of groups) {
+      const g = open.filter(fn);
+      if (g.length) html += `<div class="group-h ${cls || ""}">${label} <span class="n">${g.length}</span></div>${g.map((x) => taskRow(x, { showAssignee })).join("")}`;
+    }
+    if (showDone && done.length) html += `<div class="group-h">Done <span class="n">${done.length}</span></div>${done.slice(0, 50).map((x) => taskRow(x, { showAssignee })).join("")}`;
+    body.innerHTML = `<div class="panel tlist">${html || `<div class="empty-s"><b>${q ? "No matches" : "Nothing here yet"}</b>${q ? "Try another filter." : "Add your first task above — or record a meeting and its action items appear here."}</div>`}</div>`;
+    bindTaskRows(body, list, draw);
+  };
+  const load = async () => {
+    try { list = await api(`/tasks?scope=${scope}&kind=${kind}`); } catch (e) { return fail(e); }
+    if (location.hash.split("/")[1] === (isFu ? "followups" : "tasks")) draw();
+  };
+  $("#tFilter").oninput = draw;
+  $("#tDone").onchange = () => { pref("showDone", $("#tDone").checked ? "1" : "0"); draw(); };
+  main.querySelectorAll("#tScope button").forEach((b) => (b.onclick = () => { pref(`${kind}Scope`, b.dataset.s); renderTasks(kind); }));
+  main.querySelectorAll("#tView button").forEach((b) => (b.onclick = () => { pref("taskView", b.dataset.v); renderTasks(kind); }));
+  $("#tNew").onclick = () => openTask({ kind }, load);
+  $("#tQuick").onsubmit = async (e) => {
+    e.preventDefault();
+    const p = parseQuick($("#tQuickIn").value);
+    if (!p.title) return;
+    if (isFu) p.kind = "followup";
+    try { await createTask(p); $("#tQuickIn").value = ""; load(); } catch (err) { fail(err); }
+  };
+  await load();
+}
+
+function drawBoard(body, rows, showAssignee, reload) {
+  const cols = [["todo", "To do"], ["doing", "In progress"], ["done", "Done"]];
+  const showDone = $("#tDone").checked;
+  body.innerHTML = `<div class="board">${cols.map(([k, l]) => {
+    let items = rows.filter((t) => t.status === k);
+    if (k === "done" && !showDone) items = items.filter((t) => t.completedAt && Date.now() - Date.parse(t.completedAt) < 7 * 864e5);
+    return `<div class="bcol" data-col="${k}"><h4>${l} <span class="n">${items.length}</span></h4>
+      ${items.map((t) => `<div class="bcard" draggable="true" data-task="${t.id}"><b>${esc(t.title)}</b><div class="meta">${taskMeta({ ...t, status: "todo" }, { showAssignee: false })}${showAssignee || t.assigneeId !== ME.id ? avatar(t.assigneeName, "xs") : ""}</div></div>`).join("")}</div>`;
+  }).join("")}</div>`;
+  body.querySelectorAll(".bcard").forEach((c) => {
+    c.ondragstart = (e) => { e.dataTransfer.setData("text/plain", c.dataset.task); c.classList.add("dragging"); };
+    c.ondragend = () => c.classList.remove("dragging");
+    c.onclick = () => openTask(rows.find((t) => t.id === c.dataset.task), reload);
+  });
+  body.querySelectorAll(".bcol").forEach((col) => {
+    col.ondragover = (e) => { e.preventDefault(); col.classList.add("over"); };
+    col.ondragleave = () => col.classList.remove("over");
+    col.ondrop = async (e) => {
+      e.preventDefault();
+      col.classList.remove("over");
+      const t = rows.find((x) => x.id === e.dataTransfer.getData("text/plain"));
+      if (!t || t.status === col.dataset.col) return;
+      col.append(body.querySelector(`.bcard[data-task="${t.id}"]`));
+      try { await setTask(t, { status: col.dataset.col }); reload(); } catch (err) { fail(err); reload(); }
+    };
+  });
+}
+
+function drawFollowups(body, rows, showDone, redraw, reload) {
+  const t = today();
+  const open = rows.filter((x) => x.status !== "done");
+  const groups = [
+    ["Overdue", (x) => x.due && x.due < t, "over"],
+    ["Due today", (x) => x.due === t, "today"],
+    ["Upcoming", (x) => x.due > t],
+    ["No date", (x) => !x.due],
+  ];
+  const chIcon = { email: "mail", call: "phone", message: "chat", meeting: "video" };
+  const card = (x, cls = "") => {
+    const d = dueInfo(x.due, x.status === "done");
+    return `<div class="fu ${cls}" data-id="${x.id}">
+      <div class="who">${avatar(x.person || x.assigneeName, "")}<div><b>${esc(x.person || x.assigneeName)}</b><small>${x.person ? `${icon(chIcon[x.channel] || "mail")} ${esc(x.channel || "email")}${x.contact ? ` · ${esc(x.contact)}` : ""}` : `owner${x.meetingTitle ? " · from a meeting" : ""}`}</small></div></div>
+      <div class="ttl" data-open="${x.id}">${esc(x.title)}</div>
+      <div class="meta" style="display:flex;gap:10px;flex-wrap:wrap">${d.label ? `<span class="chip ${d.cls}">${icon("cal")}${d.label}</span>` : ""}${x.meetingId ? `<a class="tagx" href="#/m/${x.meetingId}">${esc(x.meetingTitle || "Meeting")}</a>` : ""}${x.person && x.assigneeId !== ME.id ? `<span class="chip">${avatar(x.assigneeName, "xs")}${esc(x.assigneeName)}</span>` : ""}</div>
+      <div class="acts">${x.status === "done" ? `<button class="btn sm" data-a="reopen">Reopen</button>` : `
+        <button class="btn sm primary" data-a="done">${icon("check")}Done</button>
+        <button class="btn sm" data-a="mail">${icon("mail")}Draft</button>
+        <button class="btn sm" data-a="claude">${icon("spark")}Claude</button>
+        <button class="btn sm ghost" data-a="snooze" title="Snooze">${icon("snooze")}</button>`}</div></div>`;
+  };
+  let html = "";
+  for (const [label, fn, cls] of groups) {
+    const g = open.filter(fn);
+    if (g.length) html += `<div class="section-t ${cls === "over" ? "over" : ""}">${label} <span class="n">${g.length}</span></div><div class="fu-grid">${g.map((x) => card(x, cls)).join("")}</div>`;
+  }
+  const done = rows.filter((x) => x.status === "done");
+  if (showDone && done.length) html += `<div class="section-t">Done <span class="n">${done.length}</span></div><div class="fu-grid">${done.slice(0, 30).map((x) => card(x)).join("")}</div>`;
+  body.innerHTML = html || `<div class="panel"><div class="empty-s"><b>No follow-ups</b>Add one above. Action items like “send the deck to Acme” become follow-ups automatically.</div></div>`;
+  body.querySelectorAll("[data-open]").forEach((el) => (el.onclick = () => openTask(rows.find((x) => x.id === el.dataset.open), reload)));
+  body.querySelectorAll("[data-a]").forEach((b) => (b.onclick = async () => {
+    const x = rows.find((r) => r.id === b.closest(".fu").dataset.id);
+    try {
+      if (b.dataset.a === "done") { await setTask(x, { status: "done" }, { undoable: "Follow-up closed" }); redraw(); }
+      if (b.dataset.a === "reopen") { await setTask(x, { status: "todo" }); redraw(); }
+      if (b.dataset.a === "mail") draftFollowup(x);
+      if (b.dataset.a === "claude") claudeFollowup(x);
+      if (b.dataset.a === "snooze") {
+        const base = x.due && x.due > today() ? x.due : today();
+        const next = addDays(base, x.due && x.due >= today() ? 2 : 1);
+        await setTask(x, { due: next }, { undoable: `Snoozed to ${dueInfo(next).label}` });
+        redraw();
+      }
+    } catch (err) { fail(err); }
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Meetings library
+// ---------------------------------------------------------------------------
+async function renderMeetings() {
+  await refreshList();
+  const scope = pref("mScope") || "all";
+  main.innerHTML = `
+    <div class="page-head"><div><h1>Meetings</h1><p class="muted">${meetingsCache.length} recording${meetingsCache.length === 1 ? "" : "s"} · transcripts, notes and screen recordings</p></div>
+      <div class="actions"><button class="btn" id="mImport">${icon("upload")}Import</button><a class="btn primary" href="#/record">${icon("rec")}Record</a></div></div>
+    <div class="toolbar">
+      <div class="seg" id="mScope">${[["all", "All"], ["mine", "Mine"], ["shared", "Shared with me"]].map(([k, l]) => `<button class="${scope === k ? "on" : ""}" data-s="${k}">${l}</button>`).join("")}</div>
+      <input class="input" id="mFilter" placeholder="Search titles & notes…" />
+    </div>
+    <div id="mBody"></div>`;
+  const bars = (id) => { let h = 7; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0; return Array.from({ length: 32 }, (_, i) => `<span style="height:${18 + ((h >> (i % 24)) % 60)}%"></span>`).join(""); };
+  const card = (m) => {
+    const open = (m.actionItems || []).filter((a) => !a.done).length;
+    return `<a class="mcard" href="#/m/${m.id}"><div class="thumb"><div class="wave">${bars(m.id)}</div>
+      <div class="badges">${m.calendar?.platform ? `<span class="pill plat">${esc(m.calendar.platform)}</span>` : ""}${m.media?.video ? `<span class="pill vid">${icon("screen")}Screen</span>` : ""}${m.status !== "ready" ? `<span class="pill ${m.status}">${m.status}</span>` : ""}</div>
+      <span class="dur">${fmt(m.durationSec)}</span></div>
+      <div class="body"><b>${esc(m.title)}</b><p>${esc(m.summary?.summary || (m.status === "ready" ? "Transcript ready — open to read or send to Claude." : m.error || "Processing…"))}</p></div>
+      <div class="foot">${avatar(m.ownerName || "Administrator", "xs")}<span class="sp">${esc(m.ownerId === ME.id ? "You" : m.ownerName || "Administrator")} · ${relDay(m.createdAt)}</span>${open ? `<span class="chip">${icon("check")}${open}</span>` : ""}${m.shared ? `<span class="chip">${icon("users")}</span>` : ""}</div></a>`;
+  };
+  const draw = () => {
+    const q = $("#mFilter").value.toLowerCase();
+    const rows = meetingsCache.filter((m) => (scope === "mine" ? m.ownerId === ME.id : scope === "shared" ? m.ownerId !== ME.id : true))
+      .filter((m) => !q || `${m.title} ${m.summary?.summary || ""} ${m.calendar?.attendees?.join(" ") || ""}`.toLowerCase().includes(q));
+    const t = today();
+    const sections = [["Today", (m) => localISO(new Date(m.createdAt)) === t], ["This week", (m) => Date.now() - Date.parse(m.createdAt) < 7 * 864e5], ["Earlier", () => true]];
+    const used = new Set();
+    let html = "";
+    for (const [label, fn] of sections) {
+      const g = rows.filter((m) => !used.has(m.id) && fn(m));
+      g.forEach((m) => used.add(m.id));
+      if (g.length) html += `<div class="section-t">${label} <span class="n">${g.length}</span></div><div class="mgrid">${g.map(card).join("")}</div>`;
+    }
+    $("#mBody").innerHTML = html || `<div class="panel"><div class="empty-s"><b>${q ? "No matches" : "No meetings yet"}</b>${q ? "Try a different search." : "Record a meeting or import a file to get started."}</div></div>`;
+  };
+  $("#mFilter").oninput = draw;
+  main.querySelectorAll("#mScope button").forEach((b) => (b.onclick = () => { pref("mScope", b.dataset.s); renderMeetings(); }));
+  $("#mImport").onclick = () => $("#importBtn").click();
+  draw();
+}
+
+// ---------------------------------------------------------------------------
+// Command palette (⌘K) & keyboard shortcuts
+// ---------------------------------------------------------------------------
+const pal = { items: [], sel: 0 };
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+$("#cmdkKey").textContent = isMac ? "⌘K" : "Ctrl K";
+function openPalette() {
+  $("#palette").hidden = false;
+  $("#palIn").value = "";
+  drawPalette();
+  setTimeout(() => $("#palIn").focus(), 10);
+  if (!meetingsCache.length) refreshList().then(drawPalette).catch(() => {});
+}
+const closePalette = () => { $("#palette").hidden = true; document.activeElement?.blur(); };
+function drawPalette() {
+  const q = $("#palIn").value.trim();
+  const ql = q.toLowerCase();
+  const go = (h) => () => (location.hash = h);
+  const commands = [
+    { g: "Go to", t: "Home", i: "home", run: go("#/"), k: "G H" },
+    { g: "Go to", t: "Meetings", i: "video", run: go("#/meetings"), k: "G M" },
+    { g: "Go to", t: "Tasks", i: "check", run: go("#/tasks"), k: "G T" },
+    { g: "Go to", t: "Follow-ups", i: "reply", run: go("#/followups"), k: "G F" },
+    { g: "Go to", t: "Action items", i: "list", run: go("#/actions") },
+    { g: "Actions", t: "New task", i: "plus", run: () => openTask(), k: "N" },
+    { g: "Actions", t: "New follow-up", i: "reply", run: () => openTask({ kind: "followup" }) },
+    { g: "Actions", t: "Record a meeting", i: "rec", run: go("#/record"), k: "R" },
+    { g: "Actions", t: "Import a recording or transcript", i: "upload", run: () => $("#importBtn").click() },
+    { g: "Actions", t: "Connect Claude", i: "spark", run: () => connectDialog() },
+    { g: "Go to", t: "My account", i: "user", run: go("#/account") },
+    ...(isAdmin() ? [{ g: "Go to", t: "Team & users", i: "users", run: go("#/team") }] : []),
+  ];
+  let items = commands.filter((c) => !ql || c.t.toLowerCase().includes(ql));
+  if (ql) {
+    const ms = meetingsCache.filter((m) => `${m.title} ${m.summary?.summary || ""}`.toLowerCase().includes(ql)).slice(0, 6)
+      .map((m) => ({ g: "Meetings", t: m.title, i: "video", sub: relDay(m.createdAt), run: go(`#/m/${m.id}`) }));
+    const ts = tasksCache.filter((t) => t.title.toLowerCase().includes(ql)).slice(0, 6)
+      .map((t) => ({ g: "Tasks", t: t.title, i: t.kind === "followup" ? "reply" : "check", sub: dueInfo(t.due).label, run: () => openTask(t) }));
+    const p = parseQuick(q);
+    items = [...items, ...ms, ...ts, { g: "Create", t: `Create task “${p.title}”`, i: "plus", sub: [p.assigneeName, p.due && dueInfo(p.due).label].filter(Boolean).join(" · "), run: () => createTask(p).then(() => route()).catch(fail) }];
+  }
+  pal.items = items;
+  pal.sel = Math.min(pal.sel, Math.max(0, items.length - 1));
+  let g = "";
+  $("#palList").innerHTML = items.map((it, i) => `${it.g !== g ? `<div class="grp">${(g = it.g)}</div>` : ""}<div class="pi ${i === pal.sel ? "on" : ""}" data-i="${i}">${icon(it.i)}<span>${esc(it.t)}</span>${it.sub ? `<small>${esc(it.sub)}</small>` : ""}${it.k ? `<kbd>${it.k}</kbd>` : ""}</div>`).join("") || `<div class="empty-s">No results</div>`;
+  $("#palList").querySelectorAll(".pi").forEach((el) => {
+    el.onmouseenter = () => { pal.sel = Number(el.dataset.i); $("#palList").querySelectorAll(".pi").forEach((x) => x.classList.toggle("on", x === el)); };
+    el.onclick = () => runPal(Number(el.dataset.i));
+  });
+  $("#palList .pi.on")?.scrollIntoView({ block: "nearest" });
+}
+function runPal(i) { const it = pal.items[i]; closePalette(); it?.run(); }
+$("#palIn").oninput = () => { pal.sel = 0; drawPalette(); };
+$("#palIn").onkeydown = (e) => {
+  if (e.key === "ArrowDown") { e.preventDefault(); pal.sel = Math.min(pal.items.length - 1, pal.sel + 1); drawPalette(); }
+  if (e.key === "ArrowUp") { e.preventDefault(); pal.sel = Math.max(0, pal.sel - 1); drawPalette(); }
+  if (e.key === "Enter") { e.preventDefault(); runPal(pal.sel); }
+};
+$("#palette").onclick = (e) => e.target.id === "palette" && closePalette();
+$("#cmdkBtn").onclick = openPalette;
+
+let gPending = 0;
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#palette").hidden ? openPalette() : closePalette(); return; }
+  if (e.key === "Escape") { if (!$("#palette").hidden) closePalette(); else if (!$("#drawer").hidden) closeDrawer(); document.body.classList.remove("nav-open"); return; }
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
+  if (typing || e.metaKey || e.ctrlKey || e.altKey || !$("#login").hidden || !$("#palette").hidden || !$("#drawer").hidden || $("#dlg").open) return;
+  const k = e.key.toLowerCase();
+  if (Date.now() - gPending < 900) {
+    gPending = 0;
+    const to = { h: "#/", m: "#/meetings", t: "#/tasks", f: "#/followups", a: "#/actions" }[k];
+    if (to) { e.preventDefault(); location.hash = to; }
+    return;
+  }
+  if (k === "g") gPending = Date.now();
+  else if (k === "n" || k === "c") { e.preventDefault(); openTask(); }
+  else if (k === "/") { e.preventDefault(); openPalette(); }
+  else if (k === "r") location.hash = "#/record";
+});
+$("#menuBtn").onclick = () => document.body.classList.toggle("nav-open");
+
+// ---------------------------------------------------------------------------
+// Routing & boot
+// ---------------------------------------------------------------------------
 function route() {
-  const [, page, id] = location.hash.split("/");
+  const [, page = "", id] = location.hash.split("/");
   if (ME?.mustChangePassword && page !== "account") { location.hash = "#/account"; return; }
+  document.body.classList.remove("nav-open");
+  closeDrawer();
+  const nav = page === "m" ? "meetings" : page || "home";
+  document.querySelectorAll("#nav a[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === nav));
+  window.scrollTo(0, 0);
   if (page === "m" && id) renderMeeting(id);
+  else if (page === "record") renderRecorder();
+  else if (page === "meetings") renderMeetings();
+  else if (page === "tasks") renderTasks("task");
+  else if (page === "followups") renderTasks("followup");
   else if (page === "team") renderTeam();
   else if (page === "actions") renderActions();
   else if (page === "account") renderAccount();
-  else renderRecorder();
-  drawList();
+  else renderHome();
 }
 window.addEventListener("hashchange", route);
 
@@ -720,12 +1362,15 @@ const me = await api("/me").catch(() => null); // on 401 the login screen is sho
 if (me) await boot(me);
 
 async function boot(me) {
-ME = me.user;
-$("#whoami").hidden = !me.authEnabled;
-$("#meName").textContent = `${ME.name || ME.username}${ME.role === "admin" ? " · admin" : ""}`;
-$("#teamLink").hidden = !isAdmin();
-CONFIG = await api("/config");
-await refreshList();
-refreshActionsBadge();
-route();
+  ME = me.user;
+  $("#whoami").hidden = !me.authEnabled;
+  $("#meName").textContent = ME.name || ME.username;
+  $("#meRole").textContent = ME.role === "admin" ? "Admin" : "Member";
+  $("#meAvatar").outerHTML = avatar(ME.name || ME.username, "");
+  $("#teamLink").hidden = !isAdmin();
+  [CONFIG, MEMBERS] = await Promise.all([api("/config"), api("/team/members").catch(() => [{ id: ME.id, name: ME.name || ME.username, username: ME.username }])]);
+  refreshList().catch(() => {});
+  refreshCounts();
+  refreshActionsBadge();
+  route();
 }
