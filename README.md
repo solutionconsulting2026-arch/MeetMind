@@ -153,3 +153,10 @@ src/pipeline.js     transcribe → notes → webhooks
 src/mcp.js          MCP connector for Claude
 public/             web app (no build step)
 ```
+
+### Product knowledge base in Claude
+
+The MeetMind connector also exposes `ask_knowledge_base`, which forwards a question to the
+knowledge assistant webhook (`POST {"question","top_k"}`) and returns its answer with sources.
+Configure with `KB_ASK_URL` (default: the BUSINESSNEXT knowledge assistant; `off` hides the tool)
+and optionally `KB_ASK_TOKEN` (sent as a Bearer token).

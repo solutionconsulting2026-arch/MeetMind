@@ -25,6 +25,12 @@ export const config = {
   appPassword: env.APP_PASSWORD || "",
   mcpToken: env.MCP_TOKEN || "",
 
+  // Knowledge assistant exposed to Claude as the ask_knowledge_base tool ("off" disables it).
+  kb: {
+    url: env.KB_ASK_URL || "https://knowledgeassistance.businessbywire.com/api/webhook/ask",
+    token: env.KB_ASK_TOKEN || "",
+  },
+
   // Storage: "local" | "vercel-blob" | "s3" (AWS S3, Cloudflare R2, MinIO, GCS interop...)
   storage: {
     driver: env.STORAGE_DRIVER || (env.BLOB_READ_WRITE_TOKEN || env.BLOB_STORE_ID ? "vercel-blob" : "local"),
