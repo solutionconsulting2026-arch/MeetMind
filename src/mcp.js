@@ -168,7 +168,9 @@ function buildServer(user) {
         try {
           return text(await askKnowledgeBase(question, top_k));
         } catch (e) {
-          return { ...text(`Knowledge base unavailable: ${e.message}`), isError: true };
+          const c = e.cause;
+          const why = c ? ` (${[c.code, c.message].filter(Boolean).join(": ")})` : "";
+          return { ...text(`Knowledge base unavailable: ${e.message}${why} — calling ${new URL(config.kb.url).host} from the MeetMind server`), isError: true };
         }
       },
     );
