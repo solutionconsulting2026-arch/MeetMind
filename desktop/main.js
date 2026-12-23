@@ -507,11 +507,20 @@ app.on("before-quit", () => { app.quitting = true; });
 
 app.whenReady().then(async () => {
   // Local windows may use the mic; the capture window gets screen + system-audio loopback.
-  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(["media", "display-capture", "notifications"].includes(perm)));
-  session.defaultSession.setDisplayMediaRequestHandler(async (_req, cb) => {
+  // Screen + system-audio capture: the hidden recorder (default session) and the
+  // embedded MeetMind web app (its own partition, so its Record button works too).
+  const answerDisplayMedia = async (_req, cb) => {
     const [screenSrc] = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
     cb(process.platform === "win32" ? { video: screenSrc, audio: "loopback" } : { video: screenSrc });
-  });
+  };
+  const allowMedia = (perm) => ["media", "display-capture", "notifications", "clipboard-sanitized-write"].includes(perm);
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(allowMedia(perm)));
+  session.defaultSession.setDisplayMediaRequestHandler(answerDisplayMedia);
+  const webSes = session.fromPartition(cloud.PARTITION);
+  const fromServer = (url) => { try { return new URL(url).origin === new URL(settings.load().serverUrl).origin; } catch { return false; } };
+  webSes.setPermissionRequestHandler((wc, perm, cb) => cb(allowMedia(perm) && fromServer(wc.getURL())));
+  webSes.setPermissionCheckHandler((_wc, perm, origin) => (allowMedia(perm) ? fromServer(origin) : true));
+  webSes.setDisplayMediaRequestHandler((req, cb) => (fromServer(req.securityOrigin || req.frame?.url || "") ? answerDisplayMedia(req, cb) : cb({})));
   fs.mkdirSync(settings.load().folder, { recursive: true });
   applyLoginItem();
 

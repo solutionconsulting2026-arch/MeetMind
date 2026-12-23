@@ -1,7 +1,7 @@
 {
   "name": "meetmind-desktop",
   "productName": "MeetMind",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "MeetMind desktop companion: detects Teams meetings, records them, syncs to MeetMind for transcripts and action items.",
   "main": "main.js",
   "private": true,
