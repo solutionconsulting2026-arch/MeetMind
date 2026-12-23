@@ -29,6 +29,20 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
+      - name: Check Outlook calendar script (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          node test/outlook-script.js outlook.ps1
+          $errs = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/outlook.ps1", [ref]$null, [ref]$errs) | Out-Null
+          if ($errs.Count) { $errs | ForEach-Object { Write-Error $_.Message }; exit 1 }
+          # Runs the script for real: no Outlook on the runner, so it must fail cleanly with a COM error.
+          $env:MM_FROM = (Get-Date).ToString('o'); $env:MM_TO = (Get-Date).AddDays(7).ToString('o')
+          $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File outlook.ps1 2>&1 | Out-String
+          Write-Host $out
+          if ($out -notmatch '80040154|Class not registered|ComObject|\[') { Write-Error 'Unexpected Outlook script result'; exit 1 }
+          $global:LASTEXITCODE = 0
       - name: Build installer
         run: npx electron-builder --publish never
         env:

@@ -146,10 +146,13 @@ async function renderSettings() {
 
   <h2>Calendar — Outlook / Teams</h2>
   <div class="card form">
-    <label>Calendar link (ICS)<small>Easiest — no IT approval</small></label>
+    ${mm.platform === "win32" ? `<label>Outlook on this PC<small>Recommended — no setup, no IT</small></label>
+    <div><div class="checks"><label><input type="checkbox" id="useOutlook" ${s.calendar.useOutlook !== false ? "checked" : ""}> Read meetings from the Outlook app on this computer</label></div>
+      <div class="help">Uses the account Outlook is already signed in to. Works with <b>classic Outlook</b> (Microsoft 365 / Outlook 2016+). If you only use the <b>new Outlook</b> app, use the calendar link below.</div></div>` : ""}
+    <label>Calendar link (ICS)<small>No IT approval</small></label>
     <div><textarea id="icsUrls" placeholder="https://outlook.office365.com/owa/calendar/…/calendar.ics">${esc(s.calendar.icsUrls.join("\n"))}</textarea>
       <div class="help">In Outlook on the web: <b>Settings → Calendar → Shared calendars → Publish a calendar</b> → choose your calendar and <b>Can view all details</b> → <b>Publish</b> → copy the <b>ICS</b> link and paste it here. One link per line.</div></div>
-    <label>Microsoft 365 sign-in<small>Optional — needs an Entra app ID</small></label>
+    <label>Microsoft 365 sign-in<small>Advanced — needs an Entra app ID (not required)</small></label>
     <div>
       <div class="inline">${s.msConnected ? `<span class="pill ok">Connected</span> ${esc(s.calendar.msAccount)} <button class="btn sm" id="msOff">Disconnect</button>` : `<input type="text" id="msClientId" placeholder="Application (client) ID" value="${esc(s.calendar.msClientId)}" style="flex:1">
         <select id="msTenant" style="width:auto">${opt("organizations", "Work / school", s.calendar.msTenant)}${opt("common", "Any account", s.calendar.msTenant)}</select>
@@ -219,6 +222,8 @@ async function renderSettings() {
   $("#micDeviceId").onchange = (e) => save({ micDeviceId: e.target.value });
   $("#loopbackDeviceId")?.addEventListener("change", (e) => save({ loopbackDeviceId: e.target.value }));
   el.querySelectorAll("[data-detect]").forEach((c) => (c.onchange = () => save({ detect: { ...s.detect, [c.dataset.detect]: c.checked } })));
+  const uo = $("#useOutlook");
+  if (uo) uo.onchange = (e) => save({ calendar: { ...s.calendar, useOutlook: e.target.checked } }).then(() => mm.invoke("calendar:sync")).then(() => setTimeout(renderSettings, 500));
   $("#icsUrls").onchange = (e) => save({ calendar: { ...s.calendar, icsUrls: e.target.value.split(/\s+/).map((x) => x.trim()).filter((x) => /^(https?|webcal):\/\//i.test(x)) } }).then(() => setTimeout(renderSettings, 2500));
   $("#syncNow").onclick = async () => { $("#syncNow").textContent = "Syncing…"; await mm.invoke("calendar:sync"); renderSettings(); };
   $("#chooseFolder").onclick = async () => { if (await mm.invoke("folder:choose")) renderSettings(); };

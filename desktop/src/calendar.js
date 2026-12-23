@@ -1,5 +1,5 @@
-// Calendar: Outlook/Teams meetings via (a) a published ICS link — no admin needed — or
-// (b) Microsoft 365 sign-in (Graph, Calendars.Read) with your own Entra app client ID.
+// Calendar: Outlook/Teams meetings via (a) the Outlook app on this Windows PC — no setup,
+// no admin; (b) a published ICS link; or (c) Microsoft 365 sign-in with your own Entra app ID.
 const { net, shell } = require("electron");
 const http = require("node:http");
 const crypto = require("node:crypto");
@@ -54,6 +54,63 @@ async function fromIcs(url, from, to) {
     }
   }
   return out;
+}
+
+// ---- Outlook desktop on this PC (Windows, classic Outlook) -------------------------------
+// Reads the default calendar through Outlook's own COM interface: whatever account Outlook
+// is signed in to, with no app registration or IT approval.
+const OUTLOOK_PS = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+try { $o = [Runtime.InteropServices.Marshal]::GetActiveObject('Outlook.Application') } catch { $o = New-Object -ComObject Outlook.Application }
+$items = $o.GetNamespace('MAPI').GetDefaultFolder(9).Items
+$items.IncludeRecurrences = $true
+$items.Sort('[Start]')
+$from = [datetime]::Parse($env:MM_FROM); $to = [datetime]::Parse($env:MM_TO)
+$r = $items.Restrict("[Start] >= '" + $from.ToString('g') + "' AND [Start] <= '" + $to.ToString('g') + "'")
+$out = New-Object System.Collections.ArrayList; $n = 0
+foreach ($a in $r) {
+  if ($n++ -gt 400) { break }
+  if ($a.AllDayEvent -or $a.MeetingStatus -eq 5 -or $a.MeetingStatus -eq 7) { continue }
+  $body = ''; try { $body = [string]$a.Body; if ($body.Length -gt 6000) { $body = $body.Substring(0, 6000) } } catch {}
+  [void]$out.Add([pscustomobject]@{ uid = $a.GlobalAppointmentID; subject = $a.Subject; start = $a.Start.ToUniversalTime().ToString('o'); end = $a.End.ToUniversalTime().ToString('o'); organizer = $a.Organizer; attendees = $a.RequiredAttendees; location = $a.Location; body = $body })
+}
+ConvertTo-Json -InputObject @($out) -Compress -Depth 3
+`;
+function fromOutlook(from, to) {
+  if (process.platform !== "win32" || settings.load().calendar.useOutlook === false) return Promise.resolve([]);
+  const { execFile } = require("node:child_process");
+  return new Promise((resolve, reject) => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", OUTLOOK_PS],
+      { env: { ...process.env, MM_FROM: from.toISOString(), MM_TO: to.toISOString() }, timeout: 60e3, maxBuffer: 32 * 1024 * 1024, windowsHide: true },
+      (err, stdout, stderr) => {
+        if (err) {
+          const msg = String(stderr || err.message);
+          return reject(new Error(/80040154|Class not registered|ComObject/i.test(msg)
+            ? "Outlook on this PC: classic Outlook isn't installed (the new Outlook can't be read) — use the calendar link instead"
+            : `Outlook on this PC: ${msg.split(/\r?\n/).find(Boolean) || "not available"}`));
+        }
+        try { resolve(parseOutlook(stdout)); } catch (e) { reject(new Error(`Outlook on this PC: ${e.message}`)); }
+      });
+  });
+}
+function parseOutlook(text) {
+  const rows = JSON.parse(String(text).trim() || "[]");
+  return [].concat(rows || []).map((a) => {
+    const blob = [a.location, a.body].join(" ");
+    const joinUrl = blob.match(LINK)?.[1] || "";
+    return {
+      id: `outlook:${a.uid}:${a.start}`,
+      subject: a.subject || "(no title)",
+      start: new Date(a.start).toISOString(),
+      end: new Date(a.end || a.start).toISOString(),
+      organizer: a.organizer || "",
+      attendees: String(a.attendees || "").split(";").map((x) => x.trim()).filter(Boolean),
+      joinUrl,
+      platform: platformOf(joinUrl, blob),
+      source: "outlook",
+    };
+  });
 }
 
 // ---- Microsoft 365 (Graph) -------------------------------------------------------------
@@ -158,7 +215,7 @@ async function sync() {
   const from = new Date(now); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - 1);
   const to = new Date(from); to.setDate(to.getDate() + 9); // yesterday .. next week
   const cal = settings.load().calendar;
-  const jobs = [...cal.icsUrls.filter(Boolean).map((u) => fromIcs(u, from, to)), fromGraph(from, to)];
+  const jobs = [fromOutlook(from, to), ...cal.icsUrls.filter(Boolean).map((u) => fromIcs(u, from, to)), fromGraph(from, to)];
   const results = await Promise.allSettled(jobs);
   const errors = results.filter((r) => r.status === "rejected").map((r) => r.reason.message);
   const all = results.filter((r) => r.status === "fulfilled").flatMap((r) => r.value);
@@ -172,7 +229,8 @@ async function sync() {
   lastSync = Date.now();
   return events;
 }
-const connected = () => Boolean(settings.load().calendar.icsUrls.some(Boolean) || settings.secret("msRefresh"));
+const outlookOn = () => process.platform === "win32" && settings.load().calendar.useOutlook !== false;
+const connected = () => Boolean(outlookOn() || settings.load().calendar.icsUrls.some(Boolean) || settings.secret("msRefresh"));
 const list = () => events;
 const status = () => ({ connected: connected(), lastSync, lastError, msAccount: settings.load().calendar.msAccount, count: events.length });
 
@@ -192,4 +250,4 @@ function identify(detected, at = Date.now()) {
   return cands.sort((a, b) => score(b) - score(a))[0];
 }
 
-module.exports = { sync, list, status, current, identify, connectMicrosoft, disconnectMicrosoft, _fromIcsText: (t) => ical.sync.parseICS(t) };
+module.exports = { sync, list, status, current, identify, connectMicrosoft, disconnectMicrosoft, _fromIcsText: (t) => ical.sync.parseICS(t), _parseOutlook: parseOutlook, _outlookScript: OUTLOOK_PS };
