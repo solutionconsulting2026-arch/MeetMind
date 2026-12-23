@@ -21,7 +21,7 @@ const DEFAULTS = {
   micDeviceId: "",
   loopbackDeviceId: "", // macOS: BlackHole / Loopback etc.
   remindBeforeMin: 1,
-  calendar: { icsUrls: [], msClientId: "", msTenant: "organizations", msAccount: "" },
+  calendar: { useOutlook: true, icsUrls: [], msClientId: "", msTenant: "organizations", msAccount: "" },
   pendingUploads: [], // local folders still to sync
 };
 
