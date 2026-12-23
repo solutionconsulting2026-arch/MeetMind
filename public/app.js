@@ -336,7 +336,11 @@ function renderRecorder() {
       refreshList();
     } catch (e) {
       r.cleanup();
-      if (e.name !== "NotAllowedError") setStatus(e.message, true);
+      if (e.name === "NotSupportedError" || /not supported/i.test(e.message))
+        setStatus(navigator.userAgent.includes("Electron")
+          ? "This MeetMind desktop window can't capture yet — update the desktop app, or use its tray menu › Record (records automatically with screen)."
+          : "This browser can't capture meetings. Use Chrome or Edge on a computer.", true);
+      else if (e.name !== "NotAllowedError") setStatus(e.message, true);
     }
   };
 }
