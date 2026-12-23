@@ -15,6 +15,41 @@ function line(m) {
   return `- ${m.id} | ${m.title} | ${m.createdAt.slice(0, 16).replace("T", " ")} | ${meetings.fmtTime(m.durationSec)} | ${m.status}`;
 }
 
+// Turns the knowledge assistant's JSON reply into readable text, whatever its exact shape.
+export function formatKbAnswer(data) {
+  if (typeof data === "string") return data;
+  const answer = data?.answer ?? data?.response ?? data?.result ?? data?.text ?? data?.output ?? data?.data?.answer;
+  const srcs = data?.sources ?? data?.results ?? data?.documents ?? data?.matches ?? data?.chunks ?? data?.data?.sources ?? [];
+  if (answer == null && !srcs.length) return JSON.stringify(data, null, 2);
+  const out = [typeof answer === "string" ? answer : answer != null ? JSON.stringify(answer, null, 2) : ""];
+  const list = [].concat(srcs).slice(0, 10).map((s, i) => {
+    if (typeof s === "string") return `${i + 1}. ${s}`;
+    const title = s.title || s.name || s.source || s.file || s.document || s.metadata?.title || s.metadata?.source || `Source ${i + 1}`;
+    const url = s.url || s.link || s.metadata?.url || "";
+    const score = typeof s.score === "number" ? ` (score ${s.score.toFixed(2)})` : "";
+    const body = String(s.content || s.text || s.snippet || s.chunk || s.page_content || "").replace(/\s+/g, " ").slice(0, 600);
+    return `${i + 1}. ${title}${score}${url ? ` — ${url}` : ""}${body ? `\n   ${body}` : ""}`;
+  });
+  if (list.length) out.push(`\nSources:\n${list.join("\n")}`);
+  return out.join("\n").trim();
+}
+
+async function askKnowledgeBase(question, top_k) {
+  const r = await fetch(config.kb.url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json", ...(config.kb.token ? { Authorization: `Bearer ${config.kb.token}` } : {}) },
+    body: JSON.stringify({ question, top_k }),
+    signal: AbortSignal.timeout(55_000),
+  });
+  const body = await r.text();
+  if (!r.ok) throw new Error(`Knowledge assistant returned ${r.status}: ${body.slice(0, 300)}`);
+  try {
+    return formatKbAnswer(JSON.parse(body));
+  } catch {
+    return body;
+  }
+}
+
 function buildServer(user) {
   const visible = async () => (await meetings.list()).filter((m) => canView(user, m));
   const server = new McpServer({ name: "meetmind", version: "1.0.0" });
@@ -115,6 +150,29 @@ function buildServer(user) {
       return text(rows.length ? rows.join("\n") : "No action items found.");
     },
   );
+
+  if (config.kb.url && config.kb.url !== "off") {
+    server.registerTool(
+      "ask_knowledge_base",
+      {
+        title: "Ask the product knowledge base",
+        description:
+          "Ask the BUSINESSNEXT product knowledge assistant a how-to or capability question (e.g. 'How do I create a lead?'). Returns its answer and the source passages it used. Use it for product, configuration and feature questions.",
+        inputSchema: {
+          question: z.string().min(2).describe("The question, in plain language"),
+          top_k: z.number().int().min(1).max(10).optional().describe("How many source passages to use (default 3)"),
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true },
+      },
+      async ({ question, top_k = 3 }) => {
+        try {
+          return text(await askKnowledgeBase(question, top_k));
+        } catch (e) {
+          return { ...text(`Knowledge base unavailable: ${e.message}`), isError: true };
+        }
+      },
+    );
+  }
 
   return server;
 }
