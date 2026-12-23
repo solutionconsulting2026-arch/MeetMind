@@ -7,6 +7,7 @@ import { z } from "zod";
 import * as meetings from "./meetings.js";
 import { config } from "./config.js";
 import { canView } from "./auth.js";
+import * as workspace from "./workspace.js";
 
 const text = (t) => ({ content: [{ type: "text", text: t }] });
 const link = (m) => `${config.publicUrl}/#/m/${m.id}`;
@@ -148,6 +149,39 @@ function buildServer(user) {
         }
       }
       return text(rows.length ? rows.join("\n") : "No action items found.");
+    },
+  );
+
+  server.registerTool(
+    "save_calendar",
+    {
+      title: "Save my calendar to MeetMind",
+      description:
+        "Store the user's upcoming meetings in MeetMind (replaces the previous list). Use this to sync a calendar read from another tool, e.g. Outlook/Microsoft 365 events for today through the next 7 days. MeetMind shows them on Home and uses them to name recordings.",
+      inputSchema: {
+        events: z
+          .array(
+            z.object({
+              subject: z.string(),
+              start: z.string().describe("ISO 8601 date-time with offset, e.g. 2026-12-23T10:00:00+05:30"),
+              end: z.string().optional(),
+              organizer: z.string().optional(),
+              attendees: z.array(z.string()).optional(),
+              joinUrl: z.string().optional().describe("Teams/Zoom/Meet join link if present"),
+              id: z.string().optional(),
+            }),
+          )
+          .max(300),
+      },
+    },
+    async ({ events }) => {
+      const rows = events.map((e) => {
+        const plat = /teams/i.test(e.joinUrl || "") ? "Teams" : /zoom/i.test(e.joinUrl || "") ? "Zoom" : /meet\.google/i.test(e.joinUrl || "") ? "Google Meet" : /webex/i.test(e.joinUrl || "") ? "Webex" : "";
+        const start = new Date(e.start), end = new Date(e.end || e.start);
+        return { ...e, id: e.id || `claude:${e.subject}:${e.start}`, start: start.toISOString(), end: (isNaN(end) ? start : end).toISOString(), platform: plat };
+      });
+      const n = await workspace.saveCalendar(user, rows);
+      return text(`Saved ${n} meeting${n === 1 ? "" : "s"} to MeetMind for ${user.name || user.username}. They now show on Home: ${config.publicUrl}/#/home`);
     },
   );
 
