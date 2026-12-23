@@ -40,26 +40,16 @@ jobs:
             desktop/dist/*.exe
             desktop/dist/*.dmg
           if-no-files-found: error
-
-  # Publishes whichever installers built: a macOS runner shortage must not block
-  # the Windows release. Re-running the failed Mac job later adds the .dmg.
-  release:
-    if: always() && github.ref == 'refs/heads/main' && needs.build.result != 'skipped'
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Check installers
-        run: ls -la dist && ls dist | grep -qE '\.(exe|dmg)$' 
-      - name: Publish GitHub release
+      # Each platform publishes its own installer as soon as it is built, so a
+      # macOS runner shortage never holds back the Windows release.
+      - name: Publish to GitHub release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=$(node -p "require('./desktop/package.json').version")
+          VERSION=$(node -p "require('./package.json').version")
           TAG="desktop-v$VERSION"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "MeetMind Desktop $VERSION" --notes "Windows: run MeetMind-Setup-$VERSION.exe. Mac: open the .dmg and drag MeetMind to Applications (first launch: right-click › Open)."
-          gh release upload "$TAG" dist/* --clobber
+          NOTES="Windows: run MeetMind-Setup-$VERSION.exe. Mac: open the .dmg and drag MeetMind to Applications (first launch: right-click › Open)."
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "MeetMind Desktop $VERSION" --notes "$NOTES" || sleep 5
+          gh release upload "$TAG" dist/*.exe dist/*.dmg --clobber 2>/dev/null || gh release upload "$TAG" $(ls dist/*.exe dist/*.dmg 2>/dev/null) --clobber
