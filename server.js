@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { waitUntil } from "@vercel/functions";
 import { config, isServerless } from "./src/config.js";
 import * as meetings from "./src/meetings.js";
+import * as tickets from "./src/tickets.js";
 import * as tasks from "./src/tasks.js";
 import * as workspace from "./src/workspace.js";
 import * as actions from "./src/actions.js";
@@ -88,6 +89,9 @@ admin.delete(
     res.status(204).end();
   }),
 );
+admin.put("/tickets/settings", wrap(async (req, res) => res.json(await tickets.saveSettings(req.body || {}))));
+admin.post("/tickets/test", wrap(async (_req, res) => res.json(await tickets.testConnection())));
+admin.post("/tickets/test-teams/:id", wrap(async (req, res) => res.json(await tickets.testTeams(req.params.id))));
 api.use("/admin", admin);
 
 // ---- Meetings --------------------------------------------------------------
@@ -320,6 +324,19 @@ const withAssignee = async (body) => {
   }
   return body || {};
 };
+// ---- Tickets (Azure Boards + Teams) ------------------------------------------------
+api.get("/tickets/settings", wrap(async (req, res) => res.json(await tickets.publicSettings(auth.isAdmin(req.user)))));
+api.get("/tickets", wrap(async (_req, res) => res.json(await tickets.list())));
+api.post(
+  "/tickets",
+  wrap(async (req, res) => {
+    try {
+      res.status(201).json(await tickets.create(req.user, req.body || {}));
+    } catch (e) {
+      res.status(e.status || 500).json({ error: e.message, ticket: e.ticket });
+    }
+  }),
+);
 api.post("/tasks", wrap(async (req, res) => res.status(201).json(await tasks.create(req.user, await withAssignee(req.body)))));
 api.patch(
   "/tasks/:id",

@@ -8,6 +8,7 @@ import * as meetings from "./meetings.js";
 import { config } from "./config.js";
 import { canView } from "./auth.js";
 import * as workspace from "./workspace.js";
+import * as tickets from "./tickets.js";
 
 const text = (t) => ({ content: [{ type: "text", text: t }] });
 const link = (m) => `${config.publicUrl}/#/m/${m.id}`;
@@ -182,6 +183,38 @@ function buildServer(user) {
       });
       const n = await workspace.saveCalendar(user, rows);
       return text(`Saved ${n} meeting${n === 1 ? "" : "s"} to MeetMind for ${user.name || user.username}. They now show on Home: ${config.publicUrl}/#/home`);
+    },
+  );
+
+  server.registerTool(
+    "create_ticket",
+    {
+      title: "Create a ticket (Azure Boards + Teams)",
+      description:
+        "Raise a ticket for another team: creates a work item in Azure Boards and posts it to that team's Teams channel. Types are configured in MeetMind (by default 'Product bug' and 'Cloud DevOps'). Write a clear one-line title and put steps, environment, expected vs actual and customer impact in the description. Confirm the content with the user before calling.",
+      inputSchema: {
+        type: z.string().describe("Ticket type name, e.g. 'Product bug' or 'Cloud DevOps'"),
+        title: z.string().min(3).max(250),
+        description: z.string().max(8000).optional(),
+        priority: z.number().int().min(1).max(4).optional().describe("1 critical, 2 high, 3 medium (default), 4 low"),
+        meeting_id: z.string().optional().describe("Link it to a MeetMind meeting"),
+      },
+    },
+    async ({ type, title, description, priority = 3, meeting_id }) => {
+      let meetingTitle = null;
+      if (meeting_id) {
+        const m = await meetings.get(meeting_id);
+        if (m && canView(user, m)) meetingTitle = m.title;
+      }
+      try {
+        const t = await tickets.create(user, { category: type, title, description, priority, meetingId: meetingTitle ? meeting_id : null, meetingTitle });
+        const lines = [`Ticket created: ${t.title} (${t.category}, P${t.priority})`];
+        lines.push(t.adoId ? `Azure Boards: #${t.adoId} ${t.adoUrl}` : t.adoError ? `Azure Boards failed: ${t.adoError}` : "Azure Boards: not configured");
+        lines.push(t.teams === "sent" ? "Posted to the team's Teams channel." : t.teams === "failed" ? `Teams post failed: ${t.teamsError}` : "Teams: no channel set for this type");
+        return text(lines.join("\n"));
+      } catch (e) {
+        return { ...text(e.message), isError: true };
+      }
     },
   );
 
