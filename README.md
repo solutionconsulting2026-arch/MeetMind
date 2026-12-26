@@ -160,3 +160,16 @@ The MeetMind connector also exposes `ask_knowledge_base`, which forwards a quest
 knowledge assistant webhook (`POST {"question","top_k"}`) and returns its answer with sources.
 Configure with `KB_ASK_URL` (default: the BUSINESSNEXT knowledge assistant; `off` hides the tool)
 and optionally `KB_ASK_TOKEN` (sent as a Bearer token).
+
+### Tickets: Azure Boards + Teams
+
+**Tickets** in the sidebar: pick a type (e.g. *Product bug*, *Cloud DevOps*), type the issue, press
+**Create & notify**. MeetMind creates the work item in Azure Boards (Bug → repro steps + severity;
+other types → description) and posts an Adaptive Card with an "Open in Azure Boards" button to that
+type's Teams channel. Claude can do the same through the connector's `create_ticket` tool.
+
+Admin setup (Tickets → Settings): Azure DevOps organization, project and a personal access token
+with **Work Items: Read & write**; per type: work item type, area path, iteration, assignee, tags and a
+Teams **Workflows** webhook ("Post to a channel when a webhook request is received"). The token can
+also come from `ADO_PAT` (with `ADO_ORG`, `ADO_PROJECT`).
+

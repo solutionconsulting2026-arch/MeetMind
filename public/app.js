@@ -53,6 +53,11 @@ const ICONS = {
   snooze: '<path d="M4 4h6l-6 7h6M14 10h6l-6 7h6"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  ticket: '<path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4z"/><path d="M13 6v12" stroke-dasharray="2 2"/>',
+  bug: '<rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 7V4M9 4l1.5 3M15 4l-1.5 3M3 12h4M17 12h4M4 18l3-2M20 18l-3-2M4 6l3 2M20 6l-3 2"/>',
+  cloud: '<path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.6 1.5A3.5 3.5 0 0 0 7 18z"/>',
+  ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
 const icon = (name) => `<i data-i="${name}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ""}</svg></i>`;
 const paintIcons = (root = document) => root.querySelectorAll("i[data-i]:empty").forEach((el) => (el.outerHTML = icon(el.dataset.i)));
@@ -1280,6 +1285,7 @@ function drawPalette() {
     { g: "Go to", t: "Home", i: "home", run: go("#/"), k: "G H" },
     { g: "Go to", t: "Meetings", i: "video", run: go("#/meetings"), k: "G M" },
     { g: "Go to", t: "Tasks", i: "check", run: go("#/tasks"), k: "G T" },
+    { g: "Go to", t: "Tickets — raise a bug or DevOps request", i: "ticket", run: go("#/tickets") },
     { g: "Go to", t: "Follow-ups", i: "reply", run: go("#/followups"), k: "G F" },
     { g: "Go to", t: "Action items", i: "list", run: go("#/actions") },
     { g: "Actions", t: "New task", i: "plus", run: () => openTask(), k: "N" },
@@ -1342,6 +1348,150 @@ $("#menuBtn").onclick = () => document.body.classList.toggle("nav-open");
 // ---------------------------------------------------------------------------
 // Routing & boot
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Tickets: Azure Boards work item + Teams channel post, from one text box
+// ---------------------------------------------------------------------------
+const PRIO = { 1: "P1 · Critical", 2: "P2 · High", 3: "P3 · Medium", 4: "P4 · Low" };
+const catIcon = (c) => (/bug/i.test(`${c.workItemType} ${c.name}`) ? "bug" : /cloud|devops|infra/i.test(c.name) ? "cloud" : "ticket");
+let TICKET_CAT = null;
+
+async function renderTickets(showSettings = false) {
+  const [st, list] = await Promise.all([api("/tickets/settings"), api("/tickets")]);
+  if (!TICKET_CAT || !st.categories.some((c) => c.id === TICKET_CAT)) TICKET_CAT = st.categories[0]?.id;
+  const ready = st.adoReady || st.categories.some((c) => c.teamsReady);
+  const cat = () => st.categories.find((c) => c.id === TICKET_CAT) || {};
+  main.innerHTML = `
+    <div class="head"><div><h1>Tickets</h1>
+      <div class="muted">Describe the issue once. MeetMind files it in Azure Boards and posts it to the owning team's Teams channel.</div></div>
+      ${isAdmin() ? `<a class="btn" href="#/tickets/${showSettings ? "" : "settings"}">${icon(showSettings ? "x" : "gear")}${showSettings ? "Close settings" : "Settings"}</a>` : ""}</div>
+    ${!ready ? `<div class="banner">${isAdmin() ? `Connect Azure DevOps and a Teams channel in <a href="#/tickets/settings">Settings</a> to start filing tickets.` : "An admin needs to connect Azure DevOps and Teams before tickets can be filed."}</div>` : ""}
+    ${showSettings && isAdmin() ? ticketSettingsHtml(st) : ""}
+    <form class="card tk-new" id="tkForm">
+      <div class="tk-types">${st.categories.map((c) => `<button type="button" class="tk-type${c.id === TICKET_CAT ? " on" : ""}" data-cat="${esc(c.id)}">${icon(catIcon(c))}<span><b>${esc(c.name)}</b><small>${esc(c.workItemType)}${c.areaPath ? ` · ${esc(c.areaPath)}` : ""}</small></span>${c.teamsReady ? `<em title="Posts to Teams">${icon("chat")}</em>` : ""}</button>`).join("")}</div>
+      <input id="tkTitle" class="tk-title" placeholder="One-line summary — e.g. Lead conversion fails when PAN is blank" maxlength="250" required />
+      <textarea id="tkDesc" rows="6" placeholder="Steps to reproduce, environment / client, expected vs actual, impact…&#10;Tip: type !p1 or !high anywhere to set priority."></textarea>
+      <div class="tk-foot">
+        <label class="field inline"><span>Priority</span><select id="tkPrio">${[1, 2, 3, 4].map((p) => `<option value="${p}"${p === 3 ? " selected" : ""}>${PRIO[p]}</option>`).join("")}</select></label>
+        <span class="muted" id="tkRoute"></span>
+        <button class="btn primary" type="submit" id="tkGo" ${ready ? "" : "disabled"}>${icon("arrow")}Create &amp; notify</button>
+      </div>
+      <div class="status err" id="tkErr"></div>
+    </form>
+    <section class="panel"><div class="panel-h"><h3>${icon("ticket")}Recent tickets</h3><span class="muted">${list.length}</span></div>
+      ${list.length ? `<div class="tk-list">${list.map(ticketRow).join("")}</div>` : `<p class="empty">No tickets yet.</p>`}
+    </section>`;
+
+  const showRoute = () => {
+    const c = cat();
+    $("#tkRoute").innerHTML = [st.adoReady ? `${icon("board")} ${esc(st.project)} → ${esc(c.workItemType || "")}` : "", c.teamsReady ? `${icon("chat")} Teams` : ""].filter(Boolean).join(" &nbsp; ");
+  };
+  showRoute();
+  main.querySelectorAll(".tk-type").forEach((b) => (b.onclick = () => {
+    TICKET_CAT = b.dataset.cat;
+    main.querySelectorAll(".tk-type").forEach((x) => x.classList.toggle("on", x === b));
+    showRoute();
+  }));
+  $("#tkDesc").oninput = (e) => {
+    const m = e.target.value.match(/!(p[1-4]|critical|urgent|high|medium|low)\b/i);
+    if (m) $("#tkPrio").value = { p1: 1, critical: 1, urgent: 1, p2: 2, high: 2, p3: 3, medium: 3, p4: 4, low: 4 }[m[1].toLowerCase()];
+  };
+  $("#tkForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const go = $("#tkGo");
+    go.disabled = true; go.textContent = "Filing…"; $("#tkErr").textContent = "";
+    try {
+      const t = await api("/tickets", { method: "POST", body: {
+        categoryId: TICKET_CAT, title: $("#tkTitle").value,
+        description: $("#tkDesc").value.replace(/!(p[1-4]|critical|urgent|high|medium|low)\b/gi, "").trim(), priority: Number($("#tkPrio").value),
+      } });
+      toast(t.adoId ? `Filed #${t.adoId}${t.teams === "sent" ? " and posted to Teams" : ""}` : t.teams === "sent" ? "Posted to Teams" : "Saved", { err: Boolean(t.adoError || t.teams === "failed") });
+      renderTickets(showSettings);
+    } catch (err) {
+      $("#tkErr").textContent = err.message; go.disabled = false; go.innerHTML = `${icon("arrow")}Create &amp; notify`;
+    }
+  };
+  if (showSettings && isAdmin()) bindTicketSettings(st);
+}
+
+function ticketRow(t) {
+  const when = new Date(t.createdAt).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return `<div class="tk-row">
+    <span class="tk-prio p${t.priority}">P${t.priority}</span>
+    <div class="tk-main"><b>${esc(t.title)}</b>
+      <div class="muted">${esc(t.category)} · ${esc(t.creatorName)} · ${when}${t.meetingTitle ? ` · ${esc(t.meetingTitle)}` : ""}</div>
+      ${t.adoError ? `<div class="status err">Azure Boards: ${esc(t.adoError)}</div>` : ""}${t.teams === "failed" ? `<div class="status err">Teams: ${esc(t.teamsError || "failed")}</div>` : ""}</div>
+    <div class="tk-links">
+      ${t.adoUrl ? `<a class="tagx" href="${esc(t.adoUrl)}" target="_blank" rel="noopener">${icon("board")}#${t.adoId} ${icon("ext")}</a>` : ""}
+      ${t.teams === "sent" ? `<span class="tagx ok">${icon("chat")}Teams</span>` : ""}
+    </div></div>`;
+}
+
+function ticketSettingsHtml(st) {
+  return `<form class="card tk-settings" id="tkSet">
+    <h3>${icon("board")}Azure DevOps</h3>
+    <div class="tk-grid">
+      <label class="field"><span>Organization</span><input name="org" value="${esc(st.org)}" placeholder="businessnext  or  https://dev.azure.com/businessnext" /></label>
+      <label class="field"><span>Project</span><input name="project" value="${esc(st.project)}" placeholder="Product" /></label>
+      <label class="field"><span>Personal access token${st.patFromEnv ? " (set on the server)" : ""}</span><input name="pat" type="password" value="${esc(st.pat)}" placeholder="Work Items: Read &amp; write" ${st.patFromEnv ? "disabled" : ""} autocomplete="off" /></label>
+    </div>
+    <div class="help muted">Token: Azure DevOps → User settings → Personal access tokens → New token → Scope <b>Work Items: Read &amp; write</b>. Stored privately on the server; never shown again.</div>
+    <h3>${icon("ticket")}Ticket types &amp; routing</h3>
+    <div id="tkCats">${st.categories.map(catEditor).join("")}</div>
+    <button class="btn sm" type="button" id="tkAddCat">${icon("plus")}Add type</button>
+    <div class="help muted">Teams link: in the target channel → <b>⋯ → Workflows → “Post to a channel when a webhook request is received”</b> → copy the URL it gives you.</div>
+    <div class="tk-foot"><span class="status" id="tkSetMsg"></span>
+      <button class="btn" type="button" id="tkTest">Test Azure DevOps</button>
+      <button class="btn primary" type="submit">Save settings</button></div>
+  </form>`;
+}
+function catEditor(c = {}) {
+  return `<div class="tk-cat" data-id="${esc(c.id || "")}">
+    <label class="field"><span>Name</span><input data-k="name" value="${esc(c.name || "")}" placeholder="Product bug" /></label>
+    <label class="field"><span>Work item type</span><input data-k="workItemType" value="${esc(c.workItemType || "Task")}" placeholder="Bug / Task / Issue" /></label>
+    <label class="field"><span>Area path</span><input data-k="areaPath" value="${esc(c.areaPath || "")}" placeholder="Product\\Leads" /></label>
+    <label class="field"><span>Iteration</span><input data-k="iterationPath" value="${esc(c.iterationPath || "")}" placeholder="optional" /></label>
+    <label class="field"><span>Assign to</span><input data-k="assignedTo" value="${esc(c.assignedTo || "")}" placeholder="optional — email" /></label>
+    <label class="field"><span>Tags</span><input data-k="tags" value="${esc(c.tags || "")}" placeholder="Product; Leads" /></label>
+    <label class="field wide"><span>Teams channel webhook</span><input data-k="teamsWebhook" value="${esc(c.teamsWebhook || "")}" placeholder="https://…logic.azure.com/… or …powerplatform.com/…" autocomplete="off" /></label>
+    <div class="tk-cat-act">${c.id && c.teamsReady ? `<button class="btn sm" type="button" data-a="teams">Test Teams</button>` : ""}<button class="btn sm danger" type="button" data-a="del">Remove</button></div>
+  </div>`;
+}
+function bindTicketSettings(st) {
+  const msg = (t, err) => { const m = $("#tkSetMsg"); m.textContent = t; m.className = `status${err ? " err" : " ok"}`; };
+  const collect = () => {
+    const f = $("#tkSet");
+    return {
+      org: f.org.value, project: f.project.value, ...(st.patFromEnv ? {} : { pat: f.pat.value }),
+      categories: [...main.querySelectorAll(".tk-cat")].map((el) => {
+        const o = { id: el.dataset.id || el.querySelector('[data-k="name"]').value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") };
+        el.querySelectorAll("[data-k]").forEach((i) => (o[i.dataset.k] = i.value));
+        return o;
+      }).filter((c) => c.name.trim()),
+    };
+  };
+  const bindCats = () => main.querySelectorAll(".tk-cat [data-a]").forEach((b) => (b.onclick = async () => {
+    const el = b.closest(".tk-cat");
+    if (b.dataset.a === "del") return el.remove();
+    try { await api(`/admin/tickets/test-teams/${el.dataset.id}`, { method: "POST" }); msg("Test card sent — check the Teams channel."); }
+    catch (e) { msg(e.message, true); }
+  }));
+  bindCats();
+  $("#tkAddCat").onclick = () => { $("#tkCats").insertAdjacentHTML("beforeend", catEditor({})); bindCats(); };
+  $("#tkSet").onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api("/admin/tickets/settings", { method: "PUT", body: collect() }); toast("Ticket settings saved"); renderTickets(true); }
+    catch (err) { msg(err.message, true); }
+  };
+  $("#tkTest").onclick = async () => {
+    msg("Saving and testing…");
+    try {
+      await api("/admin/tickets/settings", { method: "PUT", body: collect() });
+      const r = await api("/admin/tickets/test", { method: "POST" });
+      msg(`Connected to project “${r.project}”.`);
+    } catch (err) { msg(err.message, true); }
+  };
+}
+
 function route() {
   const [, page = "", id] = location.hash.split("/");
   if (ME?.mustChangePassword && page !== "account") { location.hash = "#/account"; return; }
@@ -1356,6 +1506,7 @@ function route() {
   else if (page === "tasks") renderTasks("task");
   else if (page === "followups") renderTasks("followup");
   else if (page === "team") renderTeam();
+  else if (page === "tickets") renderTickets(id === "settings");
   else if (page === "actions") renderActions();
   else if (page === "account") renderAccount();
   else renderHome();
