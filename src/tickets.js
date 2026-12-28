@@ -7,9 +7,18 @@ const SETTINGS_KEY = "integrations/tickets.json";
 const LOG_KEY = "tickets/tickets.json";
 const env = process.env;
 
+// Starting point for the acidaes organization; "Import from work item #" fills the exact values.
+const DEFAULT_ORG = "acidaes";
+const blank = { areaPath: "", iterationPath: "", tags: "", assignedTo: "", parentId: "", template: "", teamsWebhook: "" };
 const DEFAULT_CATEGORIES = [
-  { id: "product-bug", name: "Product bug", workItemType: "Bug", areaPath: "", iterationPath: "", tags: "Product", assignedTo: "", teamsWebhook: "" },
-  { id: "cloud-devops", name: "Cloud DevOps", workItemType: "Task", areaPath: "", iterationPath: "", tags: "Cloud;DevOps", assignedTo: "", teamsWebhook: "" },
+  { ...blank, id: "product-bug", name: "Product bug", project: "BusinessNext-SAFe-Transformation", workItemType: "Bug", tags: "Presales",
+    template: "Steps to reproduce:\n1. \n2. \n\nExpected:\nActual:\nClient / environment:" },
+  { ...blank, id: "build-upgrade", name: "Build upgrade", project: "Cloud-DevOps", workItemType: "Task", areaPath: "Cloud-DevOps",
+    template: "Hi Amay,\nPlease upgrade the build for NS : " },
+  { ...blank, id: "new-deployment", name: "New deployment", project: "Cloud-DevOps", workItemType: "Task", areaPath: "Cloud-DevOps",
+    template: "Hi Amay,\nPlease deploy the below services on NS : \n- " },
+  { ...blank, id: "devops-request", name: "DevOps request", project: "Cloud-DevOps", workItemType: "Task", areaPath: "Cloud-DevOps",
+    template: "Hi team,\nPlease … on NS : " },
 ];
 const PRIORITIES = { 1: "Critical", 2: "High", 3: "Medium", 4: "Low" };
 const SEVERITY = { 1: "1 - Critical", 2: "2 - High", 3: "3 - Medium", 4: "4 - Low" };
@@ -18,22 +27,24 @@ const SEVERITY = { 1: "1 - Critical", 2: "2 - High", 3: "3 - Medium", 4: "4 - Lo
 async function rawSettings() {
   const s = (await storage.getJSON(SETTINGS_KEY)) || {};
   return {
-    org: env.ADO_ORG || s.org || "",
+    org: env.ADO_ORG || s.org || DEFAULT_ORG,
     project: env.ADO_PROJECT || s.project || "",
     pat: env.ADO_PAT || s.pat || "",
     patFromEnv: Boolean(env.ADO_PAT),
     categories: (s.categories?.length ? s.categories : DEFAULT_CATEGORIES).map((c) => ({ ...c })),
   };
 }
+const projectOf = (s, c) => c.project || s.project;
+const isReady = (s) => Boolean(s.org && s.pat && s.categories.some((c) => projectOf(s, c)));
 const mask = (v) => (v ? "••••" + String(v).slice(-4) : "");
 
 // What the UI may see: secrets masked; members don't get them at all.
 export async function publicSettings(isAdmin) {
   const s = await rawSettings();
-  const adoReady = Boolean(s.org && s.project && s.pat);
+  const adoReady = isReady(s);
   const categories = s.categories.map((c) => ({
-    id: c.id, name: c.name, workItemType: c.workItemType, areaPath: c.areaPath, iterationPath: c.iterationPath,
-    tags: c.tags, assignedTo: c.assignedTo,
+    id: c.id, name: c.name, project: projectOf(s, c) || "", workItemType: c.workItemType, areaPath: c.areaPath, iterationPath: c.iterationPath,
+    tags: c.tags, assignedTo: c.assignedTo, parentId: c.parentId || "", template: c.template || "",
     teamsReady: Boolean(c.teamsWebhook),
     ...(isAdmin ? { teamsWebhook: mask(c.teamsWebhook) } : {}),
   }));
@@ -57,11 +68,14 @@ export async function saveSettings(body = {}) {
       iterationPath: String(c.iterationPath || "").slice(0, 200),
       tags: String(c.tags || "").slice(0, 200),
       assignedTo: String(c.assignedTo || "").slice(0, 120),
+      project: String(c.project || "").trim().slice(0, 200),
+      parentId: String(c.parentId || "").replace(/\D/g, "").slice(0, 12),
+      template: String(c.template || "").slice(0, 2000),
       teamsWebhook: url,
     };
   });
   const next = {
-    org: String(body.org ?? prev.org ?? "").trim().slice(0, 200),
+    org: String(body.org ?? prev.org ?? DEFAULT_ORG).trim().slice(0, 200),
     project: String(body.project ?? prev.project ?? "").trim().slice(0, 200),
     pat: body.pat === undefined ? prev.pat || "" : keepIfMasked(body.pat, prev.pat || ""),
     categories: cats.length ? cats : prev.categories || DEFAULT_CATEGORIES,
@@ -95,8 +109,13 @@ export async function createWorkItem(s, cat, t) {
   if (cat.areaPath) ops.push({ op: "add", path: "/fields/System.AreaPath", value: cat.areaPath });
   if (cat.iterationPath) ops.push({ op: "add", path: "/fields/System.IterationPath", value: cat.iterationPath });
   if (cat.assignedTo) ops.push({ op: "add", path: "/fields/System.AssignedTo", value: cat.assignedTo });
+  const parent = String(t.parentId || cat.parentId || "").replace(/\D/g, "");
+  if (parent)
+    ops.push({ op: "add", path: "/relations/-", value: { rel: "System.LinkTypes.Hierarchy-Reverse", url: `${orgUrl(s.org)}/_apis/wit/workItems/${parent}` } });
 
-  const url = `${orgUrl(s.org)}/${encodeURIComponent(s.project)}/_apis/wit/workitems/$${encodeURIComponent(type)}?api-version=7.1`;
+  const project = projectOf(s, cat);
+  if (!project) throw new Error(`No Azure DevOps project set for "${cat.name}"`);
+  const url = `${orgUrl(s.org)}/${encodeURIComponent(project)}/_apis/wit/workitems/$${encodeURIComponent(type)}?api-version=7.1`;
   const send = (list) =>
     fetch(url, {
       method: "POST",
@@ -117,7 +136,7 @@ export async function createWorkItem(s, cat, t) {
   if (r.status === 203 || /<html/i.test(text.slice(0, 200)))
     throw new Error("Azure DevOps rejected the access token (sign-in page returned). Check the PAT and its Work Items scope.");
   if (!r.ok) throw new Error(`Azure DevOps ${r.status}: ${j.message || text.slice(0, 300)}`);
-  return { id: j.id, url: j._links?.html?.href || `${orgUrl(s.org)}/${encodeURIComponent(s.project)}/_workitems/edit/${j.id}` };
+  return { id: j.id, url: j._links?.html?.href || `${orgUrl(s.org)}/${encodeURIComponent(project)}/_workitems/edit/${j.id}` };
 }
 
 // ---- Teams (Workflows "Post to a channel when a webhook request is received") -----------
@@ -180,7 +199,7 @@ export async function create(user, input = {}) {
   const parsed = input.title ? { title: String(input.title).trim(), description: String(input.description || "").trim(), priority: Number(input.priority) || 3 } : parseText(input.text, Number(input.priority) || 3);
   if (!parsed.title) throw Object.assign(new Error("Describe the issue first"), { status: 400 });
   const priority = Math.min(4, Math.max(1, Math.round(parsed.priority)));
-  const adoReady = Boolean(s.org && s.project && s.pat);
+  const adoReady = Boolean(s.org && s.pat && projectOf(s, cat));
   if (!adoReady && !cat.teamsWebhook)
     throw Object.assign(new Error("Tickets aren't set up yet: an admin needs to add Azure DevOps or a Teams channel under Tickets → Settings"), { status: 400 });
 
@@ -190,6 +209,7 @@ export async function create(user, input = {}) {
     title: parsed.title.slice(0, 250), description: parsed.description.slice(0, 8000), priority,
     creatorId: user.id, creatorName: user.name || user.username,
     meetingId: input.meetingId || null, meetingTitle: input.meetingTitle || null,
+    parentId: String(input.parentId || cat.parentId || "").replace(/\D/g, "") || null,
     createdAt: new Date().toISOString(),
     adoId: null, adoUrl: null, adoError: null, teams: cat.teamsWebhook ? "pending" : "off", teamsError: null,
   };
@@ -215,19 +235,61 @@ export async function create(user, input = {}) {
   return t;
 }
 
-// Admin "Test" button: checks the token and project without creating anything.
+const authHeader = (s) => ({ Accept: "application/json", Authorization: `Basic ${Buffer.from(`:${s.pat}`).toString("base64")}` });
+async function adoGet(s, path) {
+  const r = await fetch(`${orgUrl(s.org)}${path}`, { headers: authHeader(s), signal: AbortSignal.timeout(20_000) });
+  const text = await r.text();
+  if (r.status === 203 || /<html/i.test(text.slice(0, 200))) throw new Error("The access token was rejected (check the PAT and its Work Items scope)");
+  if (!r.ok) {
+    let m = text.slice(0, 200);
+    try { m = JSON.parse(text).message || m; } catch {}
+    throw new Error(`Azure DevOps ${r.status}: ${m}`);
+  }
+  return JSON.parse(text);
+}
+
+// Admin "Test" button: checks the token against every project the ticket types use.
 export async function testConnection() {
   const s = await rawSettings();
-  if (!(s.org && s.project && s.pat)) throw Object.assign(new Error("Fill in organization, project and token first"), { status: 400 });
-  const r = await fetch(`${orgUrl(s.org)}/_apis/projects/${encodeURIComponent(s.project)}?api-version=7.1`, {
-    headers: { Accept: "application/json", Authorization: `Basic ${Buffer.from(`:${s.pat}`).toString("base64")}` },
-    signal: AbortSignal.timeout(20_000),
-  });
-  const text = await r.text();
-  if (r.status === 203 || /<html/i.test(text.slice(0, 200))) throw new Error("The access token was rejected");
-  if (!r.ok) throw new Error(`Azure DevOps ${r.status}: ${text.slice(0, 200)}`);
-  const j = JSON.parse(text);
-  return { ok: true, project: j.name };
+  if (!(s.org && s.pat)) throw Object.assign(new Error("Fill in organization and token first"), { status: 400 });
+  const projects = [...new Set(s.categories.map((c) => projectOf(s, c)).filter(Boolean))];
+  if (!projects.length) throw Object.assign(new Error("Set a project on at least one ticket type"), { status: 400 });
+  const out = [];
+  for (const p of projects) out.push((await adoGet(s, `/_apis/projects/${encodeURIComponent(p)}?api-version=7.1`)).name);
+  return { ok: true, projects: out, project: out.join(", ") };
+}
+
+// "Import from work item #": copy routing from an existing item (type, area, iteration, assignee, tags, parent).
+export async function importFromWorkItem(id) {
+  const s = await rawSettings();
+  if (!(s.org && s.pat)) throw Object.assign(new Error("Save the organization and token first"), { status: 400 });
+  const wid = String(id).replace(/\D/g, "");
+  if (!wid) throw Object.assign(new Error("Enter a work item number"), { status: 400 });
+  const w = await adoGet(s, `/_apis/wit/workitems/${wid}?$expand=relations&api-version=7.1`);
+  const f = w.fields || {};
+  const parentRel = (w.relations || []).find((r) => r.rel === "System.LinkTypes.Hierarchy-Reverse");
+  const who = f["System.AssignedTo"];
+  return {
+    id: w.id,
+    title: f["System.Title"] || "",
+    project: f["System.TeamProject"] || "",
+    workItemType: f["System.WorkItemType"] || "",
+    areaPath: f["System.AreaPath"] || "",
+    iterationPath: f["System.IterationPath"] || "",
+    assignedTo: (typeof who === "object" ? who?.uniqueName : who) || "",
+    assignedToName: (typeof who === "object" ? who?.displayName : "") || "",
+    tags: f["System.Tags"] || "",
+    parentId: parentRel ? String(parentRel.url.split("/").pop()) : "",
+    description: String(f["System.Description"] || f["Microsoft.VSTS.TCM.ReproSteps"] || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").trim().slice(0, 1000),
+  };
+}
+
+// Work item types a project offers (for the type picker).
+export async function workItemTypes(project) {
+  const s = await rawSettings();
+  if (!(s.org && s.pat && project)) return [];
+  const j = await adoGet(s, `/${encodeURIComponent(project)}/_apis/wit/workitemtypes?api-version=7.1`);
+  return (j.value || []).filter((t) => !t.isDisabled).map((t) => t.name).sort();
 }
 
 // Admin "Test" button for a category's Teams channel.

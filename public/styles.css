@@ -418,3 +418,13 @@ pre.copy { user-select: all; }
 @media (max-width: 900px) { .tk-grid, .tk-cat { grid-template-columns: 1fr 1fr; } .tk-cat .wide { grid-column: span 2; } .tk-type { min-width: 0; flex: 1; } }
 .tk-settings #tkAddCat { align-self: flex-start; }
 .tk-new, .tk-settings { margin-top: 8px; }
+.tk-grid.two { grid-template-columns: 1fr 1fr; }
+.tk-cat { grid-template-columns: repeat(4, 1fr); }
+.tk-cat .wide4 { grid-column: span 4; }
+.tk-cat .wide6, .tk-cat .wide { grid-column: 1 / -1; }
+.tk-cat textarea { min-height: 54px; }
+.tk-import { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px dashed var(--line-2); }
+.tk-import > span:first-child { color: var(--muted); display: flex; }
+.tk-import input { max-width: 300px; font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid var(--line-2); border-radius: var(--r-sm); }
+.tk-import .muted { font-size: 12px; flex: 1; }
+@media (max-width: 900px) { .tk-cat { grid-template-columns: 1fr 1fr; } .tk-cat .wide4 { grid-column: 1 / -1; } }
