@@ -90,6 +90,8 @@ admin.delete(
   }),
 );
 admin.put("/tickets/settings", wrap(async (req, res) => res.json(await tickets.saveSettings(req.body || {}))));
+admin.post("/tickets/import/:wid", wrap(async (req, res) => res.json(await tickets.importFromWorkItem(req.params.wid))));
+admin.get("/tickets/types", wrap(async (req, res) => res.json(await tickets.workItemTypes(String(req.query.project || "")))));
 admin.post("/tickets/test", wrap(async (_req, res) => res.json(await tickets.testConnection())));
 admin.post("/tickets/test-teams/:id", wrap(async (req, res) => res.json(await tickets.testTeams(req.params.id))));
 api.use("/admin", admin);
