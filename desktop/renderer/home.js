@@ -161,7 +161,7 @@ async function renderSettings() {
       <div id="msErr" class="warnbox" hidden></div>
     </div>
     <label>Status</label>
-    <div class="inline">${st.calendar?.connected ? `<span class="pill ${st.calendar.lastError ? "warn" : "ok"}">${st.calendar.lastError ? "Problem" : "Synced"}</span> ${st.calendar.count} meetings in the next 7 days ${st.calendar.lastError ? `<div class="warnbox">${esc(st.calendar.lastError)}</div>` : ""}` : `<span class="pill">Not connected</span>`}
+    <div class="inline">${st.calendar?.connected ? `<span class="pill ${st.calendar.lastError ? "warn" : "ok"}">${st.calendar.lastError ? "Problem" : "Synced"}</span> ${st.calendar.count} meetings in the next 7 days ${st.calendar.lastError ? `<div class="warnbox">${esc(st.calendar.lastError)}</div>` : ""}${st.calendar.info ? `<div class="help">${esc(st.calendar.info)}</div>` : ""}` : `<span class="pill">Not connected</span>`}
       <button class="btn sm" id="syncNow">Sync now</button></div>
   </div>
 

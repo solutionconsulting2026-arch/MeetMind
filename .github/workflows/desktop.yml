@@ -41,7 +41,7 @@ jobs:
           $env:MM_FROM = (Get-Date).ToString('o'); $env:MM_TO = (Get-Date).AddDays(7).ToString('o')
           $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File outlook.ps1 2>&1 | Out-String
           Write-Host $out
-          if ($out -notmatch '80040154|Class not registered|ComObject|\[') { Write-Error 'Unexpected Outlook script result'; exit 1 }
+          if ($out -notmatch '80040154|Class not registered|ComObject|\[|\{') { Write-Error 'Unexpected Outlook script result'; exit 1 }
           $global:LASTEXITCODE = 0
       - name: Build installer
         run: npx electron-builder --publish never

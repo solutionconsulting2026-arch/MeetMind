@@ -63,19 +63,41 @@ const OUTLOOK_PS = `
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 try { $o = [Runtime.InteropServices.Marshal]::GetActiveObject('Outlook.Application') } catch { $o = New-Object -ComObject Outlook.Application }
-$items = $o.GetNamespace('MAPI').GetDefaultFolder(9).Items
-$items.IncludeRecurrences = $true
-$items.Sort('[Start]')
+$ns = $o.GetNamespace('MAPI')
 $from = [datetime]::Parse($env:MM_FROM); $to = [datetime]::Parse($env:MM_TO)
-$r = $items.Restrict("[Start] >= '" + $from.ToString('g') + "' AND [Start] <= '" + $to.ToString('g') + "'")
-$out = New-Object System.Collections.ArrayList; $n = 0
-foreach ($a in $r) {
-  if ($n++ -gt 400) { break }
-  if ($a.AllDayEvent -or $a.MeetingStatus -eq 5 -or $a.MeetingStatus -eq 7) { continue }
-  $body = ''; try { $body = [string]$a.Body; if ($body.Length -gt 6000) { $body = $body.Substring(0, 6000) } } catch {}
-  [void]$out.Add([pscustomobject]@{ uid = $a.GlobalAppointmentID; subject = $a.Subject; start = $a.Start.ToUniversalTime().ToString('o'); end = $a.End.ToUniversalTime().ToString('o'); organizer = $a.Organizer; attendees = $a.RequiredAttendees; location = $a.Location; body = $body })
+$us = [Globalization.CultureInfo]::GetCultureInfo('en-US')
+# Outlook parses Restrict dates in the PC's own format; fall back to US format if that fails.
+$filters = @(
+  ("[Start] >= '" + $from.ToString('g') + "' AND [Start] <= '" + $to.ToString('g') + "'"),
+  ("[Start] >= '" + $from.ToString('MM/dd/yyyy hh:mm tt', $us) + "' AND [Start] <= '" + $to.ToString('MM/dd/yyyy hh:mm tt', $us) + "'")
+)
+$out = New-Object System.Collections.ArrayList
+$stores = New-Object System.Collections.ArrayList
+# Every mailbox / data file Outlook has open, not only the default one.
+$folders = @()
+foreach ($st in $ns.Stores) { try { $folders += ,@($st.DisplayName, $st.GetDefaultFolder(9)) } catch {} }
+if (-not $folders.Count) { $folders = ,@('Default', $ns.GetDefaultFolder(9)) }
+foreach ($pair in $folders) {
+  $name = [string]$pair[0]; $folder = $pair[1]; $count = 0; $err = ''
+  foreach ($flt in $filters) {
+    try {
+      $items = $folder.Items; $items.IncludeRecurrences = $true; $items.Sort('[Start]')
+      $r = $items.Restrict($flt); $n = 0; $count = 0
+      foreach ($a in $r) {
+        if ($n++ -gt 400) { break }
+        if ($a.Start -lt $from.AddDays(-1) -or $a.Start -gt $to.AddDays(1)) { if ($a.Start -gt $to.AddDays(1)) { break } else { continue } }
+        if ($a.AllDayEvent -or $a.MeetingStatus -eq 5 -or $a.MeetingStatus -eq 7) { continue }
+        $body = ''; try { $body = [string]$a.Body; if ($body.Length -gt 6000) { $body = $body.Substring(0, 6000) } } catch {}
+        [void]$out.Add([pscustomobject]@{ uid = $a.GlobalAppointmentID; subject = $a.Subject; start = $a.Start.ToUniversalTime().ToString('o'); end = $a.End.ToUniversalTime().ToString('o'); organizer = $a.Organizer; attendees = $a.RequiredAttendees; location = $a.Location; body = $body })
+        $count++
+      }
+      $err = ''
+      if ($count -gt 0) { break }
+    } catch { $err = $_.Exception.Message }
+  }
+  [void]$stores.Add([pscustomobject]@{ name = $name; count = $count; error = $err })
 }
-ConvertTo-Json -InputObject @($out) -Compress -Depth 3
+ConvertTo-Json -InputObject ([pscustomobject]@{ items = @($out); stores = @($stores) }) -Compress -Depth 4
 `;
 function fromOutlook(from, to) {
   if (process.platform !== "win32" || settings.load().calendar.useOutlook === false) return Promise.resolve([]);
@@ -94,9 +116,14 @@ function fromOutlook(from, to) {
       });
   });
 }
+let outlookInfo = "";
 function parseOutlook(text) {
-  const rows = JSON.parse(String(text).trim() || "[]");
-  return [].concat(rows || []).map((a) => {
+  const parsed = JSON.parse(String(text).trim() || "[]");
+  const rows = Array.isArray(parsed) ? parsed : [].concat(parsed?.items || []);
+  const stores = Array.isArray(parsed) ? [] : [].concat(parsed?.stores || []);
+  outlookInfo = stores.length ? `Outlook calendars read: ${stores.map((x) => `${x.name} (${x.count}${x.error ? `, ${x.error}` : ""})`).join(", ")}` : "";
+  const seen = new Set();
+  return rows.filter((a) => { const k = `${a.uid}|${a.start}`; return seen.has(k) ? false : seen.add(k); }).map((a) => {
     const blob = [a.location, a.body].join(" ");
     const joinUrl = blob.match(LINK)?.[1] || "";
     return {
@@ -232,7 +259,7 @@ async function sync() {
 const outlookOn = () => process.platform === "win32" && settings.load().calendar.useOutlook !== false;
 const connected = () => Boolean(outlookOn() || settings.load().calendar.icsUrls.some(Boolean) || settings.secret("msRefresh"));
 const list = () => events;
-const status = () => ({ connected: connected(), lastSync, lastError, msAccount: settings.load().calendar.msAccount, count: events.length });
+const status = () => ({ connected: connected(), lastSync, lastError, msAccount: settings.load().calendar.msAccount, count: events.length, info: outlookOn() ? outlookInfo : "" });
 
 // Meetings happening around now (from 15 min before start to 15 min after end).
 function current(at = Date.now()) {
