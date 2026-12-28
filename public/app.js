@@ -1369,6 +1369,7 @@ async function renderTickets(showSettings = false) {
     <form class="card tk-new" id="tkForm">
       <div class="tk-types">${st.categories.map((c) => `<button type="button" class="tk-type${c.id === TICKET_CAT ? " on" : ""}" data-cat="${esc(c.id)}">${icon(catIcon(c))}<span><b>${esc(c.name)}</b><small>${esc(c.workItemType)} · ${esc(c.project || "no project")}</small></span>${c.teamsReady ? `<em title="Posts to Teams">${icon("chat")}</em>` : ""}</button>`).join("")}</div>
       <input id="tkTitle" class="tk-title" placeholder="One-line summary — e.g. Lead conversion fails when PAN is blank" maxlength="250" required />
+      <div class="tk-fields" id="tkFields"></div>
       <textarea id="tkDesc" rows="6" placeholder="Steps to reproduce, environment / client, expected vs actual, impact…&#10;Tip: type !p1 or !high anywhere to set priority."></textarea>
       <div class="tk-foot">
         <label class="field inline"><span>Parent #</span><input id="tkParent" inputmode="numeric" style="width:110px" /></label>
@@ -1390,6 +1391,10 @@ async function renderTickets(showSettings = false) {
       c.teamsReady ? `${icon("chat")} Teams` : "",
     ].filter(Boolean).join(" &nbsp; ");
     $("#tkParent").placeholder = c.parentId || "optional";
+    $("#tkFields").innerHTML = (c.fields || []).map((f, i) => `<label class="field"><span>${esc(f.name)}${f.required ? ' <b class="req">*</b>' : ""}</span>${
+      f.allowed.length
+        ? `<select data-ref="${esc(f.ref)}" ${f.required ? "required" : ""}><option value="">Choose…</option>${f.allowed.map((v) => `<option${v === f.value ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`
+        : `<input data-ref="${esc(f.ref)}" value="${esc(f.value)}" ${f.required ? "required" : ""} />`}</label>`).join("");
     const d = $("#tkDesc");
     if (!d.value.trim() || d.value === lastTemplate) d.value = c.template || "";
     lastTemplate = c.template || "";
@@ -1413,6 +1418,7 @@ async function renderTickets(showSettings = false) {
         categoryId: TICKET_CAT, title: $("#tkTitle").value,
         description: $("#tkDesc").value.replace(/!(p[1-4]|critical|urgent|high|medium|low)\b/gi, "").trim(), priority: Number($("#tkPrio").value),
         parentId: $("#tkParent").value.trim() || undefined,
+        fields: Object.fromEntries([...main.querySelectorAll("#tkFields [data-ref]")].map((i) => [i.dataset.ref, i.value.trim()])),
       } });
       toast(t.adoId ? `Filed #${t.adoId}${t.teams === "sent" ? " and posted to Teams" : ""}` : t.teams === "sent" ? "Posted to Teams" : "Saved", { err: Boolean(t.adoError || t.teams === "failed") });
       renderTickets(showSettings);
@@ -1467,10 +1473,19 @@ function catEditor(c = {}) {
     ${f("parentId", "Parent #", "e.g. Epic 590642")}
     ${f("assignedTo", "Assign to", "name@businessnext.com")}
     ${f("tags", "Tags", "#demo")}
+    <div class="tk-flds wide6"><div class="tk-flds-h"><b>Extra Azure DevOps fields</b><span class="muted">shown on the ticket form · value = default</span><button class="btn sm" type="button" data-a="loadf">Load required fields</button></div>
+      <div data-flist>${(c.fields || []).map(fieldRow).join("") || '<span class="muted" data-none>None — click “Load required fields” if Azure DevOps asks for more.</span>'}</div></div>
     <label class="field wide4"><span>Message template</span><textarea data-k="template" rows="2" placeholder="Hi Amay,&#10;Please upgrade the build for NS : ">${esc(c.template || "")}</textarea></label>
     <label class="field wide6"><span>Teams channel webhook</span><input data-k="teamsWebhook" value="${esc(c.teamsWebhook || "")}" placeholder="https://…logic.azure.com/… or …powerplatform.com/…" autocomplete="off" /></label>
     <div class="tk-cat-act wide6">${c.id && c.teamsReady ? `<button class="btn sm" type="button" data-a="teams">Test Teams</button>` : ""}<button class="btn sm danger" type="button" data-a="del">Remove</button></div>
   </div>`;
+}
+function fieldRow(f) {
+  return `<div class="tk-frow" data-ref="${esc(f.ref)}" data-name="${esc(f.name)}" data-allowed="${esc(JSON.stringify(f.allowed || []))}">
+    <span class="tk-fname">${esc(f.name)}<small>${esc(f.ref)}</small></span>
+    ${f.allowed?.length ? `<select data-fv><option value="">— no default —</option>${f.allowed.map((v) => `<option${v === f.value ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>` : `<input data-fv value="${esc(f.value || "")}" placeholder="default (optional)" />`}
+    <label class="tk-freq"><input type="checkbox" data-freq ${f.required ? "checked" : ""}/> required</label>
+    <button class="btn sm" type="button" data-a="delf" title="Remove">${icon("x")}</button></div>`;
 }
 function bindTicketSettings(st) {
   const msg = (t, err) => { const m = $("#tkSetMsg"); m.textContent = t; m.className = `status${err ? " err" : " ok"}`; };
@@ -1481,6 +1496,10 @@ function bindTicketSettings(st) {
       categories: [...main.querySelectorAll(".tk-cat")].map((el) => {
         const o = { id: el.dataset.id || el.querySelector('[data-k="name"]').value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") };
         el.querySelectorAll("[data-k]").forEach((i) => (o[i.dataset.k] = i.value));
+        o.fields = [...el.querySelectorAll(".tk-frow")].map((r) => ({
+          ref: r.dataset.ref, name: r.dataset.name, allowed: JSON.parse(r.dataset.allowed || "[]"),
+          value: r.querySelector("[data-fv]").value, required: r.querySelector("[data-freq]").checked,
+        }));
         return o;
       }).filter((c) => c.name.trim()),
     };
@@ -1488,6 +1507,22 @@ function bindTicketSettings(st) {
   const bindCats = () => main.querySelectorAll(".tk-cat [data-a]").forEach((b) => (b.onclick = async () => {
     const el = b.closest(".tk-cat");
     if (b.dataset.a === "del") return el.remove();
+    if (b.dataset.a === "delf") return b.closest(".tk-frow").remove();
+    if (b.dataset.a === "loadf") {
+      const out = el.querySelector("[data-impmsg]");
+      const project = el.querySelector('[data-k="project"]').value.trim(), type = el.querySelector('[data-k="workItemType"]').value.trim();
+      out.textContent = `Reading required fields of “${type}”…`;
+      try {
+        const defs = await api(`/admin/tickets/fields?project=${encodeURIComponent(project)}&type=${encodeURIComponent(type)}`);
+        const list = el.querySelector("[data-flist]");
+        list.querySelector("[data-none]")?.remove();
+        const have = new Set([...list.querySelectorAll(".tk-frow")].map((r) => r.dataset.ref));
+        list.insertAdjacentHTML("beforeend", defs.filter((d) => !have.has(d.ref)).map(fieldRow).join(""));
+        bindCats();
+        out.textContent = defs.length ? `${defs.length} required field${defs.length > 1 ? "s" : ""}: ${defs.map((d) => d.name).join(", ")}. Set defaults if useful, then Save.` : "No extra required fields for this type.";
+      } catch (e) { out.textContent = e.message; }
+      return;
+    }
     if (b.dataset.a === "import") {
       const out = el.querySelector("[data-impmsg]");
       out.textContent = "Saving settings and reading the work item…";
@@ -1496,6 +1531,8 @@ function bindTicketSettings(st) {
         const w = await api(`/admin/tickets/import/${encodeURIComponent(el.querySelector("[data-imp]").value)}`, { method: "POST" });
         const set = (k, v) => { const i = el.querySelector(`[data-k="${k}"]`); if (i && v) i.value = v; };
         ["project", "workItemType", "areaPath", "iterationPath", "assignedTo", "tags", "parentId"].forEach((k) => set(k, w[k]));
+        if (w.fields?.length) el.querySelector("[data-flist]").innerHTML = w.fields.map(fieldRow).join("");
+        bindCats();
         if (!el.querySelector('[data-k="name"]').value) set("name", w.workItemType);
         out.textContent = `Copied from #${w.id} “${w.title.slice(0, 60)}” (${w.workItemType}${w.assignedToName ? `, ${w.assignedToName}` : ""}${w.parentId ? `, parent #${w.parentId}` : ""}). Review, then Save.`;
         loadTypes();
