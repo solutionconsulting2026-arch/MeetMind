@@ -44,12 +44,36 @@ export async function publicSettings(isAdmin) {
   const adoReady = isReady(s);
   const categories = s.categories.map((c) => ({
     id: c.id, name: c.name, project: projectOf(s, c) || "", workItemType: c.workItemType, areaPath: c.areaPath, iterationPath: c.iterationPath,
-    tags: c.tags, assignedTo: c.assignedTo, parentId: c.parentId || "", template: c.template || "",
+    tags: c.tags, assignedTo: c.assignedTo, parentId: c.parentId || "", template: c.template || "", fields: c.fields || [],
     teamsReady: Boolean(c.teamsWebhook),
     ...(isAdmin ? { teamsWebhook: mask(c.teamsWebhook) } : {}),
   }));
   return { adoReady, org: s.org, project: s.project, ...(isAdmin ? { pat: mask(s.pat), patFromEnv: s.patFromEnv } : {}), categories };
 }
+
+// Extra Azure DevOps fields per type (custom/required ones such as "Build Version"):
+// [{ ref, name, required, allowed: [], value (default) }]
+function cleanFields(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 40).map((f) => ({
+    ref: String(f.ref || "").replace(/[^\w.]/g, "").slice(0, 120),
+    name: String(f.name || f.ref || "").slice(0, 120),
+    required: Boolean(f.required),
+    allowed: (Array.isArray(f.allowed) ? f.allowed : []).slice(0, 200).map((v) => String(v).slice(0, 200)),
+    value: String(f.value ?? "").slice(0, 1000),
+  })).filter((f) => f.ref && !MANAGED.has(f.ref));
+}
+// Fields MeetMind sets itself or Azure DevOps manages.
+const MANAGED = new Set([
+  "System.Title", "System.Description", "System.AreaPath", "System.IterationPath", "System.Tags", "System.AssignedTo",
+  "System.State", "System.Reason", "System.WorkItemType", "System.TeamProject", "System.Id", "System.Rev", "System.CreatedBy",
+  "System.CreatedDate", "System.ChangedBy", "System.ChangedDate", "System.AuthorizedAs", "System.AuthorizedDate", "System.RevisedDate",
+  "System.Watermark", "System.History", "System.BoardColumn", "System.BoardColumnDone", "System.BoardLane", "System.CommentCount",
+  "System.AreaId", "System.IterationId", "System.NodeName", "System.AreaLevel1", "System.IterationLevel1", "System.Parent",
+  "Microsoft.VSTS.Common.Priority", "Microsoft.VSTS.Common.Severity", "Microsoft.VSTS.TCM.ReproSteps",
+  "Microsoft.VSTS.Common.StateChangeDate", "Microsoft.VSTS.Common.ActivatedDate", "Microsoft.VSTS.Common.ActivatedBy",
+  "Microsoft.VSTS.Common.ClosedDate", "Microsoft.VSTS.Common.ClosedBy", "Microsoft.VSTS.Common.ResolvedDate", "Microsoft.VSTS.Common.ResolvedBy",
+]);
+const fieldValue = (v) => (v == null ? "" : typeof v === "object" ? v.uniqueName || v.displayName || "" : String(v));
 
 const keepIfMasked = (next, prev) => (typeof next === "string" && next.startsWith("••••") ? prev : String(next ?? "").trim());
 export async function saveSettings(body = {}) {
@@ -71,6 +95,7 @@ export async function saveSettings(body = {}) {
       project: String(c.project || "").trim().slice(0, 200),
       parentId: String(c.parentId || "").replace(/\D/g, "").slice(0, 12),
       template: String(c.template || "").slice(0, 2000),
+      fields: cleanFields(c.fields),
       teamsWebhook: url,
     };
   });
@@ -109,6 +134,10 @@ export async function createWorkItem(s, cat, t) {
   if (cat.areaPath) ops.push({ op: "add", path: "/fields/System.AreaPath", value: cat.areaPath });
   if (cat.iterationPath) ops.push({ op: "add", path: "/fields/System.IterationPath", value: cat.iterationPath });
   if (cat.assignedTo) ops.push({ op: "add", path: "/fields/System.AssignedTo", value: cat.assignedTo });
+  for (const f of cat.fields || []) {
+    const v = String(t.fields?.[f.ref] ?? f.value ?? "").trim();
+    if (v) ops.push({ op: "add", path: `/fields/${f.ref}`, value: v });
+  }
   const parent = String(t.parentId || cat.parentId || "").replace(/\D/g, "");
   if (parent)
     ops.push({ op: "add", path: "/relations/-", value: { rel: "System.LinkTypes.Hierarchy-Reverse", url: `${orgUrl(s.org)}/_apis/wit/workItems/${parent}` } });
@@ -135,7 +164,13 @@ export async function createWorkItem(s, cat, t) {
   try { j = JSON.parse(text); } catch {}
   if (r.status === 203 || /<html/i.test(text.slice(0, 200)))
     throw new Error("Azure DevOps rejected the access token (sign-in page returned). Check the PAT and its Work Items scope.");
-  if (!r.ok) throw new Error(`Azure DevOps ${r.status}: ${j.message || text.slice(0, 300)}`);
+  if (!r.ok) {
+    const m = j.message || text.slice(0, 300);
+    const hint = /TF401320|Required|InvalidEmpty/i.test(m)
+      ? ` — this work item type needs more fields. Admin: Tickets → Settings → “${cat.name}” → Load required fields (or Import from a work item), then fill them on the form.`
+      : "";
+    throw new Error(`Azure DevOps ${r.status}: ${m}${hint}`);
+  }
   return { id: j.id, url: j._links?.html?.href || `${orgUrl(s.org)}/${encodeURIComponent(project)}/_workitems/edit/${j.id}` };
 }
 
@@ -146,6 +181,7 @@ export function teamsCard(t, cat) {
     { title: "Priority", value: `P${t.priority} · ${PRIORITIES[t.priority]}` },
     { title: "Raised by", value: t.creatorName },
     ...(t.adoId ? [{ title: "Work item", value: `#${t.adoId}` }] : []),
+    ...(cat.fields || []).filter((f) => t.fields?.[f.ref]).slice(0, 8).map((f) => ({ title: f.name, value: t.fields[f.ref] })),
     ...(t.meetingTitle ? [{ title: "Meeting", value: t.meetingTitle }] : []),
   ];
   return {
@@ -200,6 +236,8 @@ export async function create(user, input = {}) {
   if (!parsed.title) throw Object.assign(new Error("Describe the issue first"), { status: 400 });
   const priority = Math.min(4, Math.max(1, Math.round(parsed.priority)));
   const adoReady = Boolean(s.org && s.pat && projectOf(s, cat));
+  const missing = (cat.fields || []).filter((f) => f.required && !String(input.fields?.[f.ref] ?? input.fields?.[f.name] ?? f.value ?? "").trim());
+  if (adoReady && missing.length) throw Object.assign(new Error(`Please fill in: ${missing.map((f) => f.name).join(", ")}`), { status: 400 });
   if (!adoReady && !cat.teamsWebhook)
     throw Object.assign(new Error("Tickets aren't set up yet: an admin needs to add Azure DevOps or a Teams channel under Tickets → Settings"), { status: 400 });
 
@@ -210,6 +248,7 @@ export async function create(user, input = {}) {
     creatorId: user.id, creatorName: user.name || user.username,
     meetingId: input.meetingId || null, meetingTitle: input.meetingTitle || null,
     parentId: String(input.parentId || cat.parentId || "").replace(/\D/g, "") || null,
+    fields: Object.fromEntries((cat.fields || []).map((f) => [f.ref, String(input.fields?.[f.ref] ?? input.fields?.[f.name] ?? f.value ?? "").trim().slice(0, 1000)]).filter(([, v]) => v)),
     createdAt: new Date().toISOString(),
     adoId: null, adoUrl: null, adoError: null, teams: cat.teamsWebhook ? "pending" : "off", teamsError: null,
   };
@@ -269,6 +308,13 @@ export async function importFromWorkItem(id) {
   const f = w.fields || {};
   const parentRel = (w.relations || []).find((r) => r.rel === "System.LinkTypes.Hierarchy-Reverse");
   const who = f["System.AssignedTo"];
+  // Required fields of this type, plus any custom fields the reference item uses, prefilled from it.
+  let defs = [];
+  try { defs = await typeFields(f["System.TeamProject"], f["System.WorkItemType"]); } catch {}
+  const fields = defs.map((d) => ({ ...d, value: fieldValue(f[d.ref]) || d.value }));
+  for (const [ref, v] of Object.entries(f))
+    if (/^Custom\./.test(ref) && !fields.some((x) => x.ref === ref) && fieldValue(v))
+      fields.push({ ref, name: ref.replace(/^Custom\./, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " "), required: false, allowed: [], value: fieldValue(v) });
   return {
     id: w.id,
     title: f["System.Title"] || "",
@@ -280,8 +326,19 @@ export async function importFromWorkItem(id) {
     assignedToName: (typeof who === "object" ? who?.displayName : "") || "",
     tags: f["System.Tags"] || "",
     parentId: parentRel ? String(parentRel.url.split("/").pop()) : "",
+    fields: cleanFields(fields),
     description: String(f["System.Description"] || f["Microsoft.VSTS.TCM.ReproSteps"] || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").trim().slice(0, 1000),
   };
+}
+
+// Required (and picklist) fields of a work item type, minus the ones MeetMind fills itself.
+export async function typeFields(project, type) {
+  const s = await rawSettings();
+  if (!(s.org && s.pat && project && type)) throw Object.assign(new Error("Set the project and work item type first"), { status: 400 });
+  const j = await adoGet(s, `/${encodeURIComponent(project)}/_apis/wit/workitemtypes/${encodeURIComponent(type)}/fields?$expand=allowedValues&api-version=7.1`);
+  return (j.value || [])
+    .filter((f) => f.alwaysRequired && !MANAGED.has(f.referenceName))
+    .map((f) => ({ ref: f.referenceName, name: f.name, required: true, allowed: (f.allowedValues || []).map(String), value: fieldValue(f.defaultValue) }));
 }
 
 // Work item types a project offers (for the type picker).

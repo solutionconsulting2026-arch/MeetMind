@@ -187,6 +187,24 @@ function buildServer(user) {
   );
 
   server.registerTool(
+    "list_ticket_types",
+    {
+      title: "List ticket types",
+      description: "List the ticket types MeetMind can file (Azure Boards project, work item type, template) and the extra fields each one needs. Call before create_ticket.",
+      inputSchema: {},
+    },
+    async () => {
+      const st = await tickets.publicSettings(false);
+      const rows = st.categories.map((c) => [
+        `- ${c.name}: ${c.project || "?"} / ${c.workItemType}${c.parentId ? ` (parent #${c.parentId})` : ""}${c.assignedTo ? `, assigned to ${c.assignedTo}` : ""}`,
+        ...(c.fields || []).map((f) => `    · ${f.name}${f.required ? " (required)" : ""}${f.allowed.length ? ` — one of: ${f.allowed.slice(0, 15).join(", ")}` : ""}${f.value ? ` — default ${f.value}` : ""}`),
+        ...(c.template ? [`    template: ${c.template.replace(/\n/g, " / ")}`] : []),
+      ].join("\n"));
+      return text(rows.join("\n") || "No ticket types configured.");
+    },
+  );
+
+  server.registerTool(
     "create_ticket",
     {
       title: "Create a ticket (Azure Boards + Teams)",
@@ -198,17 +216,18 @@ function buildServer(user) {
         description: z.string().max(8000).optional(),
         priority: z.number().int().min(1).max(4).optional().describe("1 critical, 2 high, 3 medium (default), 4 low"),
         meeting_id: z.string().optional().describe("Link it to a MeetMind meeting"),
+        fields: z.record(z.string()).optional().describe("Extra Azure DevOps fields the type needs, by name or reference name, e.g. {\"Build Version\": \"27R3\"}. See list_ticket_types."),
         parent_id: z.string().optional().describe("Azure Boards parent work item number (e.g. an Epic), overrides the type's default"),
       },
     },
-    async ({ type, title, description, priority = 3, meeting_id, parent_id }) => {
+    async ({ type, title, description, priority = 3, meeting_id, parent_id, fields }) => {
       let meetingTitle = null;
       if (meeting_id) {
         const m = await meetings.get(meeting_id);
         if (m && canView(user, m)) meetingTitle = m.title;
       }
       try {
-        const t = await tickets.create(user, { category: type, title, description, priority, meetingId: meetingTitle ? meeting_id : null, meetingTitle, parentId: parent_id });
+        const t = await tickets.create(user, { category: type, title, description, priority, meetingId: meetingTitle ? meeting_id : null, meetingTitle, parentId: parent_id, fields });
         const lines = [`Ticket created: ${t.title} (${t.category}, P${t.priority})`];
         lines.push(t.adoId ? `Azure Boards: #${t.adoId} ${t.adoUrl}` : t.adoError ? `Azure Boards failed: ${t.adoError}` : "Azure Boards: not configured");
         lines.push(t.teams === "sent" ? "Posted to the team's Teams channel." : t.teams === "failed" ? `Teams post failed: ${t.teamsError}` : "Teams: no channel set for this type");
