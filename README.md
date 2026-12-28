@@ -97,6 +97,10 @@ The video streams up in 5-second segments while you record and is **never re-enc
 
 ## Action items
 
+### Free AI notes with Groq
+
+No Anthropic key? Create a free key at console.groq.com/keys and paste it under **Team → AI notes** (or set `GROQ_API_KEY`, optionally `GROQ_MODEL`). MeetMind then writes the summary, decisions and action items after every meeting and answers the Ask box. Long meetings are summarised in parts to fit the free tier's limits; transcripts are sent to Groq. If `ANTHROPIC_API_KEY` is set, Claude is used instead.
+
 Each meeting has an editable action-item list: check items off, edit them, set owners, add your own. With `ANTHROPIC_API_KEY` set, Claude writes the list. Without it, MeetMind finds commitments in the transcript ("I'll send…", "Can you…" answered "Sure", "We need to…") and picks up owners and due dates. The **Action items** page lists the open items from every meeting; items owned by teammates also appear on their task lists.
 
 ## Team accounts

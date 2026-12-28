@@ -4,6 +4,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { config } from "./config.js";
 import { transcriptText, fmtTime } from "./meetings.js";
+import * as groq from "./groq.js";
 
 const client = config.claude.enabled ? new Anthropic() : null;
 
@@ -45,7 +46,15 @@ function requireClient() {
   return client;
 }
 
+// Which model writes notes: Claude when ANTHROPIC_API_KEY is set, else Groq when a Groq key is set.
+export async function provider() {
+  if (config.claude.enabled) return { name: "claude", model: config.claude.model };
+  const g = await groq.settings();
+  return g.key ? { name: "groq", model: g.model } : null;
+}
+
 export async function summarize(meeting) {
+  if (!client) return groq.summarize(meeting);
   const c = requireClient();
   const transcript = transcriptText(meeting, { names: false });
   const response = await c.beta.messages.parse({
@@ -68,6 +77,7 @@ export async function summarize(meeting) {
 
 // Streams an answer about one meeting (or several) to onText; resolves with the full text.
 export async function ask({ meetings, question, history = [], onText }) {
+  if (!client) return groq.ask({ meetings, question, history, onText });
   const c = requireClient();
   const context = meetings
     .map(
