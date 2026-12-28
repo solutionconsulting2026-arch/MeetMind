@@ -357,3 +357,80 @@ export async function testTeams(categoryId) {
   await postTeams(cat.teamsWebhook, teamsCard({ title: "MeetMind test — this channel will receive new tickets", description: "", priority: 3, creatorName: "MeetMind" }, cat));
   return { ok: true };
 }
+
+// ---- Prompt-based drafting ---------------------------------------------------
+// "Upgrade presales-meadg to 27R3, urgent" -> { categoryId, title, description, priority, fields, parentId, missing }
+const PRI = { p1: 1, critical: 1, urgent: 1, blocker: 1, asap: 1, p2: 2, high: 2, p3: 3, medium: 3, normal: 3, p4: 4, low: 4 };
+function guessPriority(text) {
+  const m = String(text).toLowerCase().match(/\b(p[1-4]|critical|urgent|blocker|asap|high|medium|normal|low)\b/);
+  return m ? PRI[m[1]] : 3;
+}
+function matchAllowed(v, allowed) {
+  if (!allowed?.length) return String(v ?? "").trim();
+  const x = String(v ?? "").trim().toLowerCase();
+  return allowed.find((a) => a.toLowerCase() === x) || allowed.find((a) => x && (a.toLowerCase().includes(x) || x.includes(a.toLowerCase()))) || "";
+}
+function finish(cat, d, text) {
+  const fields = {};
+  for (const f of cat.fields || []) {
+    const v = matchAllowed(d.fields?.[f.ref] ?? d.fields?.[f.name], f.allowed) || f.value || "";
+    if (v) fields[f.ref] = v;
+  }
+  const missing = (cat.fields || []).filter((f) => f.required && !fields[f.ref]).map((f) => f.name);
+  const pr = Math.min(4, Math.max(1, Math.round(Number(d.priority) || guessPriority(text))));
+  return {
+    categoryId: cat.id, category: cat.name,
+    title: String(d.title || text.split("\n")[0]).trim().slice(0, 250),
+    description: String(d.description || "").trim().slice(0, 8000),
+    priority: pr, parentId: String(d.parentId || "").replace(/\D/g, ""), fields, missing,
+  };
+}
+function heuristic(cats, text) {
+  const t = text.toLowerCase();
+  const score = (c) => {
+    const words = `${c.name} ${c.workItemType} ${c.id}`.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2);
+    let n = words.filter((w) => t.includes(w)).length;
+    if (/bug|error|fail|broken|issue|not work|crash/.test(t) && /bug/i.test(c.workItemType + c.name)) n += 3;
+    if (/upgrade/.test(t) && /upgrade/i.test(c.name)) n += 3;
+    if (/deploy/.test(t) && /deploy/i.test(c.name)) n += 2;
+    return n;
+  };
+  const cat = [...cats].sort((a, b) => score(b) - score(a))[0];
+  const ns = text.match(/presales-[\w-]+|\bns\s*[:=]?\s*([\w-]+)/i);
+  const nsVal = ns ? (ns[1] || ns[0]) : "";
+  const ver = text.match(/\b\d{2}R\d\b/i)?.[0] || "";
+  const fields = {};
+  for (const f of cat.fields || []) {
+    if (/namespace|\bns\b/i.test(f.name) && nsVal) fields[f.ref] = nsVal;
+    if (/version|build/i.test(f.name) && ver) fields[f.ref] = ver.toUpperCase();
+  }
+  let description = cat.template || "";
+  if (nsVal && /NS\s*:\s*$/m.test(description)) description = description.replace(/(NS\s*:\s*)$/m, `$1${nsVal}`);
+  description = description ? `${description}\n\n${text}` : text;
+  return finish(cat, { title: text.split("\n")[0], description, fields, parentId: text.match(/(?:parent|epic)\s*#?\s*(\d{4,})/i)?.[1] || "" }, text);
+}
+
+export async function draft(text) {
+  text = String(text || "").trim().slice(0, 4000);
+  if (!text) throw Object.assign(new Error("Describe the ticket first"), { status: 400 });
+  const s = await rawSettings();
+  if (!s.categories.length) throw Object.assign(new Error("No ticket types configured"), { status: 400 });
+  const { provider, json } = await import("./claude.js");
+  if (!(await provider())) return { ...heuristic(s.categories, text), ai: false };
+  const types = s.categories.map((c) => ({
+    id: c.id, name: c.name, project: projectOf(s, c), workItemType: c.workItemType, defaultParent: c.parentId || "",
+    template: c.template || "",
+    fields: (c.fields || []).map((f) => ({ ref: f.ref, name: f.name, required: f.required, allowed: f.allowed.slice(0, 40), default: f.value || "" })),
+  }));
+  const system = `You turn a short request into an Azure Boards ticket for an enterprise software team.
+Pick the best ticket type. Write a crisp title (max 12 words, no priority words). Write the description in the type's template style
+(fill the template's blanks, e.g. "NS : presales-xyz"), then add any extra detail from the request. Never invent facts that are not in the request.
+Fill field values only from the request or the field's default; for fields with "allowed" values use one of them exactly; leave unknown fields "".
+Priority 1 = critical/urgent/blocker, 2 = high, 3 = normal (default), 4 = low.
+Return JSON: {"categoryId": string, "title": string, "description": string, "priority": 1-4, "parentId": string digits or "", "fields": {fieldRef: value}}`;
+  let d = {};
+  try { d = await json(system, `Ticket types:\n${JSON.stringify(types)}\n\nRequest:\n${text}`); }
+  catch (e) { return { ...heuristic(s.categories, text), ai: false, aiError: e.message }; }
+  const cat = s.categories.find((c) => c.id === d.categoryId) || s.categories.find((c) => c.name.toLowerCase() === String(d.categoryId || "").toLowerCase()) || s.categories.find((c) => c.id === heuristic(s.categories, text).categoryId);
+  return { ...finish(cat, d, text), ai: true };
+}
