@@ -397,7 +397,7 @@ async function renderMeeting(id) {
     </div>
     <div class="pane" id="p-ask" hidden>
       <div class="chat" id="chat"></div>
-      <form class="ask" id="askForm"><input id="q" placeholder="${CONFIG.claude ? "e.g. What did we agree on pricing? Draft the follow-up email." : "Needs ANTHROPIC_API_KEY on the server — or use Open in Claude / the connector"}" ${CONFIG.claude && m.transcript ? "" : "disabled"} /><button class="btn primary">Ask</button></form>
+      <form class="ask" id="askForm"><input id="q" placeholder="${CONFIG.claude ? "e.g. What did we agree on pricing? Draft the follow-up email." : "Needs an AI key (admin: Team → AI notes) — or use Open in Claude / the connector"}" ${CONFIG.claude && m.transcript ? "" : "disabled"} /><button class="btn primary">Ask</button></form>
     </div>`;
 
   document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => {
@@ -483,7 +483,7 @@ async function renderMeeting(id) {
     window.open(`https://claude.ai/new?q=${encodeURIComponent(brief)}`, "_blank");
   };
   if ($("#reprocess")) $("#reprocess").onclick = async () => {
-    const step = m.transcript && confirm("Keep the transcript and only regenerate Claude's notes?\n(Cancel = re-transcribe from audio)") ? "summary" : "all";
+    const step = m.transcript && confirm("Keep the transcript and only regenerate the AI notes?\n(Cancel = re-transcribe from audio)") ? "summary" : "all";
     await api(`/meetings/${m.id}/reprocess`, { method: "POST", body: { step } });
     renderMeeting(m.id);
   };
@@ -655,11 +655,24 @@ function connectDialog(url) {
 // ---- Team admin ------------------------------------------------------------
 async function renderTeam(flash = "") {
   if (!isAdmin()) { main.innerHTML = `<p class="empty">Admins only.</p>`; return; }
-  const users = await api("/admin/users");
+  const [users, ai] = await Promise.all([api("/admin/users"), api("/admin/ai").catch(() => null)]);
   main.innerHTML = `
     <div class="head"><div><h1>Team &amp; users</h1>
       <div class="muted">Create an account for each teammate, then send them the app link, their username and the temporary password. They choose their own password at first sign-in.</div></div></div>
     ${flash}
+    ${ai ? `<form class="card ai-card" id="aiForm">
+      <div class="ai-h">${icon("spark")}<b>AI notes</b><span class="pill ${CONFIG.claude ? "ready" : "failed"}">${CONFIG.claude ? `on · ${esc(CONFIG.model)}` : "off"}</span>
+        <span class="muted">Writes the summary, decisions and action items after every meeting, and answers the Ask box.</span></div>
+      ${ai.claude ? `<p class="muted">Using Claude (ANTHROPIC_API_KEY). A Groq key is only used when that is not set.</p>` : ""}
+      <div class="ai-row">
+        <label class="field"><span>Groq API key <a href="https://console.groq.com/keys" target="_blank" rel="noopener">get one free</a></span>
+          <input id="aiKey" value="${esc(ai.key)}" placeholder="gsk_…" autocomplete="off" ${ai.keyFromEnv ? "disabled" : ""} /></label>
+        <label class="field"><span>Model</span><input id="aiModel" list="aiModels" value="${esc(ai.model)}" /><datalist id="aiModels">${ai.models.map((m) => `<option value="${esc(m)}">`).join("")}</datalist></label>
+        <button class="btn" type="button" id="aiTest">Test</button>
+        <button class="btn primary" type="submit">Save</button>
+      </div>
+      <div class="muted" id="aiMsg">Free Groq tier: long meetings are summarised in parts, so notes can take a minute. Transcripts are sent to Groq for processing.</div>
+    </form>` : ""}
     <form class="card team-new" id="newUser">
       <label class="field"><span>Full name</span><input id="nuName" placeholder="Priya Sharma" required /></label>
       <label class="field"><span>Username</span><input id="nuUser" placeholder="priya" required /></label>
@@ -684,6 +697,20 @@ async function renderTeam(flash = "") {
       </tbody>
     </table>`;
   const fail = (e) => ($("#teamErr").textContent = e.message);
+  if ($("#aiForm")) {
+    const msg = (t) => ($("#aiMsg").textContent = t);
+    const save = () => api("/admin/ai", { method: "PUT", body: { key: $("#aiKey").value, model: $("#aiModel").value } });
+    $("#aiForm").onsubmit = async (e) => {
+      e.preventDefault();
+      try { await save(); CONFIG = await api("/config"); renderTeam(`<div class="banner ok">AI notes saved${CONFIG.claude ? ` — using ${esc(CONFIG.model)}` : ""}. New meetings get notes automatically; press “Re-run” on older ones.</div>`); }
+      catch (err) { msg(err.message); }
+    };
+    $("#aiTest").onclick = async () => {
+      msg("Testing…");
+      try { await save(); const r = await api("/admin/ai/test", { method: "POST" }); msg(`Connected to Groq · ${r.model} replied “${r.reply}”.`); CONFIG = await api("/config"); }
+      catch (err) { msg(err.message); }
+    };
+  }
   const credBox = (title, u, pw) => `<div class="banner cred"><b>${title}</b> Share these with ${esc(u.name)} — the password is shown only once.
     <pre class="copy">App:      ${esc(location.origin)}
 Username: ${esc(u.username)}

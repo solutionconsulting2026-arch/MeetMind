@@ -439,3 +439,10 @@ pre.copy { user-select: all; }
 .tk-fname { display: flex; flex-direction: column; font-size: 13px; font-weight: 500; }
 .tk-fname small { color: var(--muted); font-weight: 400; font-size: 11px; }
 .tk-freq { font-size: 12px; color: var(--ink-2); display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+.ai-card { display: grid; gap: 10px; margin-bottom: 16px; }
+.ai-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ai-h .muted { font-size: 12.5px; }
+.ai-row { display: grid; grid-template-columns: 2fr 1.3fr auto auto; gap: 10px; align-items: end; }
+.ai-row .field span a { font-weight: 400; margin-left: 6px; }
+#aiMsg { font-size: 12.5px; }
+@media (max-width: 800px) { .ai-row { grid-template-columns: 1fr; } }

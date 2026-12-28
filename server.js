@@ -10,7 +10,8 @@ import * as workspace from "./src/workspace.js";
 import * as actions from "./src/actions.js";
 import { processMeeting } from "./src/pipeline.js";
 import { parseTranscript } from "./src/transcribe.js";
-import { ask } from "./src/claude.js";
+import { ask, provider } from "./src/claude.js";
+import * as groq from "./src/groq.js";
 import { handleMcp } from "./src/mcp.js";
 import * as auth from "./src/auth.js";
 
@@ -79,6 +80,9 @@ api.post(
 // ---- Team admin ------------------------------------------------------------
 const admin = express.Router();
 admin.use(auth.requireAdmin);
+admin.get("/ai", wrap(async (_req, res) => res.json({ ...(await groq.publicSettings()), claude: config.claude.enabled })));
+admin.put("/ai", wrap(async (req, res) => res.json(await groq.saveSettings(req.body || {}))));
+admin.post("/ai/test", wrap(async (_req, res) => res.json(await groq.test())));
 admin.get("/users", wrap(async (_req, res) => res.json((await auth.loadUsers()).map(auth.publicUser))));
 admin.post("/users", wrap(async (req, res) => res.status(201).json(await auth.createUser(req.body || {}))));
 admin.patch("/users/:id", wrap(async (req, res) => res.json(await auth.updateUser(req.params.id, req.body || {}, req.user))));
@@ -109,19 +113,21 @@ const loader = (check) =>
 const load = loader("view");
 const loadEdit = loader("edit");
 
-api.get("/config", (_req, res) =>
+api.get("/config", wrap(async (_req, res) => {
+  const ai = await provider();
   res.json({
     transcription: config.transcription.provider,
     transcriptionReady:
       (config.transcription.provider === "deepgram" && Boolean(config.transcription.deepgramKey)) ||
       (config.transcription.provider === "whisper-local" && Boolean(config.transcription.whisperModel)),
-    claude: config.claude.enabled,
-    model: config.claude.model,
+    claude: Boolean(ai),
+    model: ai ? (ai.name === "groq" ? `Groq · ${ai.model}` : ai.model) : "",
+    aiProvider: ai?.name || "",
     storage: config.storage.driver,
     webhooks: config.webhooks.length,
     mcpUrl: `${config.publicUrl}/mcp/<your-token>`,
-  }),
-);
+  });
+}));
 
 api.get(
   "/meetings",

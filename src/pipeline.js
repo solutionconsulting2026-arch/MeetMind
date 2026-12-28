@@ -1,7 +1,7 @@
 // Post-meeting pipeline: transcribe -> Claude notes -> deliver (webhooks).
 import * as meetings from "./meetings.js";
 import { transcribe } from "./transcribe.js";
-import { summarize } from "./claude.js";
+import { summarize, provider } from "./claude.js";
 import { config } from "./config.js";
 import * as actions from "./actions.js";
 import { tasksFromMeeting } from "./workspace.js";
@@ -42,7 +42,7 @@ async function run(id, { skipTranscription = false } = {}) {
     }
     if (!m.transcript.segments.length) throw new Error("Transcription returned no speech.");
 
-    if (config.claude.enabled) {
+    if (await provider()) {
       await step("summarizing");
       m.summary = await summarize(m);
       if (m.autoTitle !== false && m.summary.title && /^Meeting \d|^Untitled|^Imported/.test(m.title)) m.title = m.summary.title;
