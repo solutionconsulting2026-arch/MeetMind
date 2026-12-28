@@ -125,6 +125,13 @@ function chunks(text) {
   return out;
 }
 
+// One JSON answer for a short task (e.g. drafting a ticket from a sentence).
+export async function json(system, user) {
+  const s = await settings();
+  if (!s.key) throw new Error("No AI key configured.");
+  return chatJSON(s, system, user);
+}
+
 export async function summarize(meeting) {
   const s = await settings();
   if (!s.key) throw new Error("No AI key configured.");

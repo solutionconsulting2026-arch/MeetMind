@@ -336,6 +336,7 @@ const withAssignee = async (body) => {
 // ---- Tickets (Azure Boards + Teams) ------------------------------------------------
 api.get("/tickets/settings", wrap(async (req, res) => res.json(await tickets.publicSettings(auth.isAdmin(req.user)))));
 api.get("/tickets", wrap(async (_req, res) => res.json(await tickets.list())));
+api.post("/tickets/draft", wrap(async (req, res) => res.json(await tickets.draft(req.body?.text))));
 api.post(
   "/tickets",
   wrap(async (req, res) => {

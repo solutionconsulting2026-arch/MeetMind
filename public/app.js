@@ -63,7 +63,7 @@ const icon = (name) => `<i data-i="${name}"><svg viewBox="0 0 24 24" fill="none"
 const paintIcons = (root = document) => root.querySelectorAll("i[data-i]:empty").forEach((el) => (el.outerHTML = icon(el.dataset.i)));
 paintIcons();
 
-const AV_COLORS = ["#0e7c86", "#5b4fd6", "#1570ef", "#c11574", "#b54708", "#067647", "#6941c6", "#0b1f3a"];
+const AV_COLORS = ["#4f46e5", "#7c3aed", "#0891b2", "#db2777", "#d97706", "#059669", "#2563eb", "#334155"];
 const initials = (n = "?") => n.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "?";
 const avatar = (name = "", cls = "sm") => {
   let h = 0;
@@ -1403,7 +1403,21 @@ async function renderTickets(showSettings = false) {
       ${isAdmin() ? `<a class="btn" href="#/tickets/${showSettings ? "" : "settings"}">${icon(showSettings ? "x" : "gear")}${showSettings ? "Close settings" : "Settings"}</a>` : ""}</div>
     ${!ready ? `<div class="banner">${isAdmin() ? `Connect Azure DevOps and a Teams channel in <a href="#/tickets/settings">Settings</a> to start filing tickets.` : "An admin needs to connect Azure DevOps and Teams before tickets can be filed."}</div>` : ""}
     ${showSettings && isAdmin() ? ticketSettingsHtml(st) : ""}
-    <form class="card tk-new" id="tkForm">
+    <section class="tk-ask">
+      <div class="tk-ask-h">${icon("spark")}<div><b>Describe the ticket</b><span>${CONFIG.claude ? "AI picks the type, fills the template and the Azure DevOps fields. You review, then file." : "MeetMind picks the type and fills what it can. Switch on AI notes (Team) for full understanding."}</span></div></div>
+      <div class="tk-ask-box">
+        <textarea id="tkPrompt" rows="2" placeholder="e.g. Upgrade build on presales-hdfc-demo to 27R3, urgent"></textarea>
+        <button class="btn primary" type="button" id="tkDraft" ${ready ? "" : "disabled"}>${icon("spark")}Draft</button>
+      </div>
+      <div class="tk-examples">${[
+        "Upgrade build on presales-meadg to 27R3",
+        "Deploy lead and loan services on presales-hdfc-corp, high priority",
+        "Lead conversion fails when PAN is blank in HDFC UAT",
+      ].map((x) => `<button type="button" class="tk-ex">${esc(x)}</button>`).join("")}<a href="#" id="tkManual">Fill in manually</a></div>
+      <div class="tk-draftmsg" id="tkDraftMsg"></div>
+    </section>
+    <form class="card tk-new" id="tkForm" hidden>
+      <div class="tk-review-h"><b>Review</b><span class="muted">Edit anything, then file it.</span></div>
       <div class="tk-types">${st.categories.map((c) => `<button type="button" class="tk-type${c.id === TICKET_CAT ? " on" : ""}" data-cat="${esc(c.id)}">${icon(catIcon(c))}<span><b>${esc(c.name)}</b><small>${esc(c.workItemType)} · ${esc(c.project || "no project")}</small></span>${c.teamsReady ? `<em title="Posts to Teams">${icon("chat")}</em>` : ""}</button>`).join("")}</div>
       <input id="tkTitle" class="tk-title" placeholder="One-line summary — e.g. Lead conversion fails when PAN is blank" maxlength="250" required />
       <div class="tk-fields" id="tkFields"></div>
@@ -1437,6 +1451,41 @@ async function renderTickets(showSettings = false) {
     lastTemplate = c.template || "";
   };
   showRoute();
+  const openForm = () => { $("#tkForm").hidden = false; };
+  $("#tkManual").onclick = (e) => { e.preventDefault(); openForm(); $("#tkTitle").focus(); };
+  main.querySelectorAll(".tk-ex").forEach((b) => (b.onclick = () => { $("#tkPrompt").value = b.textContent; $("#tkPrompt").focus(); }));
+  const runDraft = async () => {
+    const text = $("#tkPrompt").value.trim();
+    if (!text) return $("#tkPrompt").focus();
+    const btn = $("#tkDraft");
+    btn.disabled = true; btn.innerHTML = `${icon("spark")}Drafting…`;
+    $("#tkDraftMsg").className = "tk-draftmsg"; $("#tkDraftMsg").textContent = "";
+    try {
+      const d = await api("/tickets/draft", { method: "POST", body: { text } });
+      TICKET_CAT = d.categoryId;
+      main.querySelectorAll(".tk-type").forEach((x) => x.classList.toggle("on", x.dataset.cat === d.categoryId));
+      $("#tkDesc").value = "";
+      showRoute();
+      $("#tkTitle").value = d.title;
+      if (d.description) $("#tkDesc").value = d.description;
+      $("#tkPrio").value = String(d.priority);
+      $("#tkParent").value = d.parentId && d.parentId !== cat().parentId ? d.parentId : "";
+      main.querySelectorAll("#tkFields [data-ref]").forEach((i) => { if (d.fields[i.dataset.ref] != null) i.value = d.fields[i.dataset.ref]; });
+      openForm();
+      main.querySelectorAll("#tkForm input, #tkForm select, #tkForm textarea").forEach((i) => i.classList.toggle("tk-miss", i.required && !i.value.trim()));
+      $("#tkForm").classList.remove("flash"); void $("#tkForm").offsetWidth; $("#tkForm").classList.add("flash");
+      const m = $("#tkDraftMsg");
+      m.className = `tk-draftmsg ${d.missing.length ? "warn" : "ok"}`;
+      m.innerHTML = `${icon(d.missing.length ? "clock" : "tick")}<span><b>${esc(d.category)}</b> · ${PRIO[d.priority]}${d.ai ? "" : " · basic match (no AI)"} — ${d.missing.length ? `please add: <b>${d.missing.map(esc).join(", ")}</b>` : "ready to file. Check it below and press <b>Create &amp; notify</b>."}</span>`;
+      (main.querySelector(".tk-miss") || $("#tkGo")).focus();
+    } catch (err) {
+      $("#tkDraftMsg").className = "tk-draftmsg err"; $("#tkDraftMsg").textContent = err.message;
+    }
+    btn.disabled = false; btn.innerHTML = `${icon("spark")}Draft`;
+  };
+  $("#tkDraft").onclick = runDraft;
+  $("#tkPrompt").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); runDraft(); } };
+  main.addEventListener("input", (e) => { if (e.target.classList?.contains("tk-miss") && e.target.value.trim()) e.target.classList.remove("tk-miss"); });
   main.querySelectorAll(".tk-type").forEach((b) => (b.onclick = () => {
     TICKET_CAT = b.dataset.cat;
     main.querySelectorAll(".tk-type").forEach((x) => x.classList.toggle("on", x === b));

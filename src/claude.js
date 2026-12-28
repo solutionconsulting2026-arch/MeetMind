@@ -53,6 +53,18 @@ export async function provider() {
   return g.key ? { name: "groq", model: g.model } : null;
 }
 
+// Short JSON task on whichever model is configured.
+export async function json(system, user) {
+  if (!client) return groq.json(system, user);
+  const r = await client.messages.create({
+    model: config.claude.model, max_tokens: 4000,
+    system: `${system}\nReply with the JSON object only.`,
+    messages: [{ role: "user", content: user }],
+  });
+  const t = r.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  return JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1));
+}
+
 export async function summarize(meeting) {
   if (!client) return groq.summarize(meeting);
   const c = requireClient();
