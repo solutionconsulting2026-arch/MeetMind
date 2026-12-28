@@ -38,7 +38,7 @@ async function call(s, body, { stream = false } = {}) {
     const r = await fetch(`${BASE}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.key}` },
-      body: JSON.stringify({ model: s.model, ...body, stream }),
+      body: JSON.stringify({ model: s.model, ...body, ...(/gpt-oss|qwen3|deepseek-r1/i.test(s.model) ? { reasoning_effort: /gpt-oss/i.test(s.model) ? "low" : undefined, include_reasoning: false } : {}), stream }),
       signal: AbortSignal.timeout(120_000),
     });
     if (r.ok) return r;
@@ -77,7 +77,7 @@ async function chatJSON(s, system, user) {
     messages: [{ role: "system", content: system }, { role: "user", content: user }],
     response_format: { type: "json_object" },
     temperature: 0.2,
-    max_tokens: 3000,
+    max_tokens: 4000,
   });
   const j = await r.json();
   const out = j.choices?.[0]?.message?.content || "{}";
@@ -113,7 +113,7 @@ function clean(n) {
 }
 
 // Free-tier requests are capped at a few thousand tokens, so long meetings are summarised in parts, then merged.
-const CHUNK = 14_000; // characters ≈ 3.5k tokens
+const CHUNK = 12_000; // characters ≈ 3.5k tokens
 function chunks(text) {
   const out = [];
   let cur = "";
@@ -184,7 +184,7 @@ export async function ask({ meetings, question, history = [], onText }) {
 export async function test() {
   const s = await settings();
   if (!s.key) throw Object.assign(new Error("Paste a Groq API key first"), { status: 400 });
-  const r = await call(s, { messages: [{ role: "user", content: "Reply with the single word: ready" }], max_tokens: 5 });
+  const r = await call(s, { messages: [{ role: "user", content: "Reply with the single word: ready" }], max_tokens: 200 });
   const j = await r.json();
   return { ok: true, model: s.model, reply: j.choices?.[0]?.message?.content?.trim() || "" };
 }

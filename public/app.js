@@ -388,7 +388,7 @@ async function renderMeeting(id) {
     <div class="tabs">
       <button class="tab on" data-p="notes">Notes</button>
       <button class="tab" data-p="transcript">Transcript${m.transcript ? ` (${m.transcript.segments.length})` : ""}</button>
-      <button class="tab" data-p="ask">Ask Claude</button>
+      <button class="tab" data-p="ask">${CONFIG.aiProvider === "groq" ? "Ask AI" : "Ask Claude"}</button>
     </div>
     <div class="pane" id="p-notes"><div class="card ai-box" id="aiBox"></div>${notesHtml(m)}</div>
     <div class="pane" id="p-transcript" hidden>
@@ -481,6 +481,11 @@ async function renderMeeting(id) {
       }\n\n<transcript>\n${lines.slice(0, budget)}\n</transcript>`;
     }
     window.open(`https://claude.ai/new?q=${encodeURIComponent(brief)}`, "_blank");
+  };
+  if ($("#genNotes")) $("#genNotes").onclick = async () => {
+    $("#genNotes").disabled = true;
+    await api(`/meetings/${m.id}/reprocess`, { method: "POST", body: { step: "summary" } });
+    renderMeeting(m.id);
   };
   if ($("#reprocess")) $("#reprocess").onclick = async () => {
     const step = m.transcript && confirm("Keep the transcript and only regenerate the AI notes?\n(Cancel = re-transcribe from audio)") ? "summary" : "all";
@@ -599,7 +604,10 @@ function actionItemsUI(box, m, editable, onChange) {
 function notesHtml(m) {
   const s = m.summary;
   if (!s) {
-    if (m.transcript && !CONFIG.claude) return `<div class="empty"><p><b>Transcript ready.</b> Get the notes from Claude on your own Claude plan — no API key needed:</p>
+    if (m.transcript && CONFIG.claude && ["ready", "failed"].includes(m.status) && canEdit(m))
+      return `<div class="empty"><p><b>Transcript ready, no AI notes yet.</b> This meeting was processed before AI notes were switched on (${esc(CONFIG.model)}).</p>
+        <button class="btn primary" id="genNotes">${icon("spark")}Generate notes</button></div>${speakersCard(m)}`;
+    if (m.transcript && !CONFIG.claude) return `<div class="empty"><p><b>Transcript ready.</b> ${isAdmin() ? `Switch on automatic notes for free under <a href="#/team">Team → AI notes</a> (Groq key), or get` : "Get"} the notes from Claude on your own Claude plan:</p>
       <ul class="clean"><li><b>Open in Claude</b> — starts a chat with this transcript and asks for notes.</li>
       <li><b>Copy for Claude</b> — copies the full transcript to paste into any Claude chat.</li>
       <li><b>Connect to Claude</b> (sidebar) — then just ask Claude “summarise my latest meeting”.</li></ul></div>${speakersCard(m)}`;
@@ -707,7 +715,9 @@ async function renderTeam(flash = "") {
     };
     $("#aiTest").onclick = async () => {
       msg("Testing…");
-      try { await save(); const r = await api("/admin/ai/test", { method: "POST" }); msg(`Connected to Groq · ${r.model} replied “${r.reply}”.`); CONFIG = await api("/config"); }
+      try { await save(); const r = await api("/admin/ai/test", { method: "POST" }); $("#aiModel").value = r.model; CONFIG = await api("/config");
+        const pill = $("#aiForm .pill"); pill.className = "pill ready"; pill.textContent = `on · ${CONFIG.model}`;
+        msg(`Connected to Groq · ${r.model}${r.reply ? ` replied “${r.reply}”` : ""}. AI notes are on.`); }
       catch (err) { msg(err.message); }
     };
   }
