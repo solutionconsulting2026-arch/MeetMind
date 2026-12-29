@@ -52,11 +52,24 @@ async function putChunk(id, seq, buf, kind = "audio") {
 }
 
 // Live upload during a recording: sequential queue, never blocks the recorder.
+// The recorder hands over a piece every 5 s; pieces are batched into one upload per
+// minute (or ~3.5 MB) because every upload is a metered storage write.
+const BATCH_MS = 60000;
+const BATCH_BYTES = 3.5 * 1024 * 1024;
 class LiveUpload {
-  constructor(id, kind = "audio") { Object.assign(this, { id, kind, seq: 0, sentBytes: 0, queue: [], busy: false, failed: null }); }
+  constructor(id, kind = "audio") { Object.assign(this, { id, kind, seq: 0, sentBytes: 0, queue: [], busy: false, failed: null, pending: [], pendingBytes: 0, pendingSince: 0 }); }
   push(buf) {
     if (this.failed) return;
-    this.queue.push(buf);
+    if (!this.pending.length) this.pendingSince = Date.now();
+    this.pending.push(buf);
+    this.pendingBytes += buf.length;
+    if (this.pendingBytes >= BATCH_BYTES || Date.now() - this.pendingSince >= BATCH_MS) this.flush();
+  }
+  flush() {
+    if (!this.pending.length) return;
+    this.queue.push(Buffer.concat(this.pending));
+    this.pending = [];
+    this.pendingBytes = 0;
     this.pump();
   }
   async pump() {
@@ -76,6 +89,7 @@ class LiveUpload {
     }
   }
   async drain(timeoutMs = 120000) {
+    this.flush();
     const until = Date.now() + timeoutMs;
     while ((this.busy || this.queue.length) && !this.failed && Date.now() < until) await new Promise((r) => setTimeout(r, 250));
     if (this.queue.length && !this.failed) this.failed = new Error("upload timed out");
