@@ -98,8 +98,9 @@ export async function appendChunk(m, kind, seq, buf) {
   if (!Number.isInteger(seq) || seq < 0 || seq > 999999) throw Object.assign(new Error("bad chunk number"), { status: 400 });
   if (m.status !== "recording") throw Object.assign(new Error("meeting is not recording"), { status: 409 });
   await storage.putBuffer(chunkKey(id, kind, seq), buf, MEDIA[kind].type);
-  // Heartbeat about once a minute so interrupted recordings can be detected.
-  if (kind === "audio" && seq % 12 === 0) await save(m);
+  // Heartbeat every few minutes so interrupted recordings can be detected (desktop
+  // sends one audio batch per minute; older clients send one piece per 5 s).
+  if (kind === "audio" && seq % 4 === 0 && Date.now() - Date.parse(m.updatedAt || 0) > 3 * 60 * 1000) await save(m);
   return { nextSeq: seq + 1 };
 }
 

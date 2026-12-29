@@ -86,7 +86,14 @@ class LocalStorage {
 
 // Vercel Blob (private store). Credentials come from the store connected to the
 // Vercel project (BLOB_READ_WRITE_TOKEN, or OIDC + BLOB_STORE_ID).
+// Blob operations are metered (the free plan suspends the store once the monthly
+// quota is used up), so small JSON documents are kept in memory for a short while
+// and writes go through the cache. Warm function instances then answer most reads
+// (users, settings, meeting lists) without touching Blob.
+const JSON_TTL_MS = Number(process.env.BLOB_JSON_TTL_MS || 60000);
+
 class VercelBlobStorage {
+  cache = new Map();
   async init() {
     this.blob = await import("@vercel/blob");
     return this;
@@ -99,13 +106,22 @@ class VercelBlobStorage {
       contentType,
     });
   }
-  putJSON(key, obj) {
-    return this.putBuffer(key, JSON.stringify(obj, null, 2), "application/json");
+  async putJSON(key, obj) {
+    const text = JSON.stringify(obj, null, 2);
+    const hit = this.cache.get(key);
+    // Skip writes that would not change anything (e.g. the desktop re-sending the same calendar).
+    if (hit && hit.text === text && Date.now() - hit.at < JSON_TTL_MS) return;
+    await this.putBuffer(key, text, "application/json");
+    this.cache.set(key, { at: Date.now(), text });
   }
   async getJSON(key) {
+    const hit = this.cache.get(key);
+    if (hit && Date.now() - hit.at < JSON_TTL_MS) return hit.text == null ? null : JSON.parse(hit.text);
     const r = await this.blob.get(key, { access: "private", useCache: false });
-    if (!r || r.statusCode !== 200) return null;
-    return JSON.parse(await new Response(r.stream).text());
+    const text = !r || r.statusCode !== 200 ? null : await new Response(r.stream).text();
+    this.cache.set(key, { at: Date.now(), text });
+    if (this.cache.size > 2000) this.cache.delete(this.cache.keys().next().value);
+    return text == null ? null : JSON.parse(text);
   }
   async putFile(key, localPath, contentType) {
     await this.blob.put(key, fs.createReadStream(localPath), {
@@ -136,6 +152,7 @@ class VercelBlobStorage {
     return keys;
   }
   async remove(prefix) {
+    for (const k of this.cache.keys()) if (k.startsWith(prefix)) this.cache.delete(k);
     const keys = await this.list(prefix);
     for (let i = 0; i < keys.length; i += 500) await this.blob.del(keys.slice(i, i + 500));
   }
