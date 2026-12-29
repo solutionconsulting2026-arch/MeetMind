@@ -7,7 +7,7 @@ const file = () => path.join(app.getPath("userData"), "settings.json");
 const secretFile = () => path.join(app.getPath("userData"), "secrets.bin");
 
 const DEFAULTS = {
-  serverUrl: "https://meetmind-mocha-six.vercel.app",
+  serverUrl: "https://meet-mind-rust.vercel.app",
   folder: "", // set on first run to Documents/MeetMind
   uploadToCloud: true,
   launchAtLogin: true,
@@ -34,6 +34,8 @@ function load() {
   } catch {
     cache = structuredClone(DEFAULTS);
   }
+  // The app moved to a new Vercel account; carry installs that used the old address over.
+  if (/^https:\/\/(meetmind-mocha-six|meetmind-aj1109)\.vercel\.app\/?$/.test(cache.serverUrl || "")) cache.serverUrl = DEFAULTS.serverUrl;
   if (!cache.folder) cache.folder = path.join(app.getPath("documents"), "MeetMind");
   return cache;
 }
