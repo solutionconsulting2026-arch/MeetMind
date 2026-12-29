@@ -66,36 +66,60 @@ try { $o = [Runtime.InteropServices.Marshal]::GetActiveObject('Outlook.Applicati
 $ns = $o.GetNamespace('MAPI')
 $from = [datetime]::Parse($env:MM_FROM); $to = [datetime]::Parse($env:MM_TO)
 $us = [Globalization.CultureInfo]::GetCultureInfo('en-US')
-# Outlook parses Restrict dates in the PC's own format; fall back to US format if that fails.
-$filters = @(
-  ("[Start] >= '" + $from.ToString('g') + "' AND [Start] <= '" + $to.ToString('g') + "'"),
-  ("[Start] >= '" + $from.ToString('MM/dd/yyyy hh:mm tt', $us) + "' AND [Start] <= '" + $to.ToString('MM/dd/yyyy hh:mm tt', $us) + "'")
-)
 $out = New-Object System.Collections.ArrayList
+$seen = @{}
+function Add-Appt($a) {
+  if ($a.AllDayEvent -or $a.MeetingStatus -eq 5 -or $a.MeetingStatus -eq 7) { return }
+  if ($a.End -lt $from -or $a.Start -gt $to) { return }
+  $k = [string]$a.GlobalAppointmentID + '|' + $a.Start.ToString('o')
+  if ($seen.ContainsKey($k)) { return }; $seen[$k] = 1
+  $body = ''; try { $body = [string]$a.Body; if ($body.Length -gt 6000) { $body = $body.Substring(0, 6000) } } catch {}
+  [void]$out.Add([pscustomobject]@{ uid = $a.GlobalAppointmentID; subject = $a.Subject; start = $a.Start.ToUniversalTime().ToString('o'); end = $a.End.ToUniversalTime().ToString('o'); organizer = $a.Organizer; attendees = $a.RequiredAttendees; location = $a.Location; body = $body })
+  $script:found++
+}
 $stores = New-Object System.Collections.ArrayList
-# Every mailbox / data file Outlook has open, not only the default one.
 $folders = @()
 foreach ($st in $ns.Stores) { try { $folders += ,@($st.DisplayName, $st.GetDefaultFolder(9)) } catch {} }
 if (-not $folders.Count) { $folders = ,@('Default', $ns.GetDefaultFolder(9)) }
 foreach ($pair in $folders) {
-  $name = [string]$pair[0]; $folder = $pair[1]; $count = 0; $err = ''
-  foreach ($flt in $filters) {
+  $name = [string]$pair[0]; $folder = $pair[1]; $script:found = 0; $err = ''; $total = -1; $how = ''
+  try { $total = $folder.Items.Count } catch {}
+  # 1) Restricted view with recurrences expanded. With IncludeRecurrences, Outlook only walks the
+  #    collection correctly through GetFirst/GetNext (foreach returns nothing).
+  foreach ($fmt in @($from.ToString('g') + '|' + $to.ToString('g'), $from.ToString('MM/dd/yyyy hh:mm tt', $us) + '|' + $to.ToString('MM/dd/yyyy hh:mm tt', $us))) {
+    if ($script:found -gt 0) { break }
+    $f, $t = $fmt.Split('|')
     try {
-      $items = $folder.Items; $items.IncludeRecurrences = $true; $items.Sort('[Start]')
-      $r = $items.Restrict($flt); $n = 0; $count = 0
-      foreach ($a in $r) {
-        if ($n++ -gt 400) { break }
-        if ($a.Start -lt $from.AddDays(-1) -or $a.Start -gt $to.AddDays(1)) { if ($a.Start -gt $to.AddDays(1)) { break } else { continue } }
-        if ($a.AllDayEvent -or $a.MeetingStatus -eq 5 -or $a.MeetingStatus -eq 7) { continue }
-        $body = ''; try { $body = [string]$a.Body; if ($body.Length -gt 6000) { $body = $body.Substring(0, 6000) } } catch {}
-        [void]$out.Add([pscustomobject]@{ uid = $a.GlobalAppointmentID; subject = $a.Subject; start = $a.Start.ToUniversalTime().ToString('o'); end = $a.End.ToUniversalTime().ToString('o'); organizer = $a.Organizer; attendees = $a.RequiredAttendees; location = $a.Location; body = $body })
-        $count++
-      }
-      $err = ''
-      if ($count -gt 0) { break }
+      $items = $folder.Items; $items.Sort('[Start]'); $items.IncludeRecurrences = $true
+      $r = $items.Restrict("[Start] <= '" + $t + "' AND [End] >= '" + $f + "'")
+      $a = $r.GetFirst(); $n = 0
+      while ($a -ne $null -and $n -lt 500) { $n++; try { Add-Appt $a } catch {}; $a = $r.GetNext() }
+      $how = 'restrict'
     } catch { $err = $_.Exception.Message }
   }
-  [void]$stores.Add([pscustomobject]@{ name = $name; count = $count; error = $err })
+  # 2) Fallback: walk every item; expand recurring ones day by day.
+  if ($script:found -eq 0 -and $total -gt 0) {
+    try {
+      $items = $folder.Items; $n = 0
+      $a = $items.GetFirst()
+      while ($a -ne $null -and $n -lt 20000) {
+        $n++
+        try {
+          if ($a.IsRecurring) {
+            $p = $a.GetRecurrencePattern()
+            if ($p.PatternEndDate -ge $from.Date -and $p.PatternStartDate -le $to) {
+              for ($d = $from.Date; $d -le $to; $d = $d.AddDays(1)) {
+                try { Add-Appt ($p.GetOccurrence($d.Add($a.Start.TimeOfDay))) } catch {}
+              }
+            }
+          } else { Add-Appt $a }
+        } catch {}
+        $a = $items.GetNext()
+      }
+      $how = 'scan'; $err = ''
+    } catch { $err = $_.Exception.Message }
+  }
+  [void]$stores.Add([pscustomobject]@{ name = $name; count = $script:found; total = $total; how = $how; error = $err })
 }
 ConvertTo-Json -InputObject ([pscustomobject]@{ items = @($out); stores = @($stores) }) -Compress -Depth 4
 `;
@@ -121,7 +145,7 @@ function parseOutlook(text) {
   const parsed = JSON.parse(String(text).trim() || "[]");
   const rows = Array.isArray(parsed) ? parsed : [].concat(parsed?.items || []);
   const stores = Array.isArray(parsed) ? [] : [].concat(parsed?.stores || []);
-  outlookInfo = stores.length ? `Outlook calendars read: ${stores.map((x) => `${x.name} (${x.count}${x.error ? `, ${x.error}` : ""})`).join(", ")}` : "";
+  outlookInfo = stores.length ? `Outlook calendars read: ${stores.map((x) => `${x.name} (${x.count} this week${x.total >= 0 ? ` · ${x.total} items in calendar` : ""}${x.error ? ` · ${x.error}` : ""})`).join(", ")}` : "";
   const seen = new Set();
   return rows.filter((a) => { const k = `${a.uid}|${a.start}`; return seen.has(k) ? false : seen.add(k); }).map((a) => {
     const blob = [a.location, a.body].join(" ");
