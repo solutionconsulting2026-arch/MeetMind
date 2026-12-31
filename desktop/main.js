@@ -179,8 +179,11 @@ async function onCaptureStopped() {
   library.writeMeta(r.dir, { status: "saved", durationSec, endedAt: new Date().toISOString(), stopReason: r.stopReason || "", screenBytes: r.vbytes });
   pushState();
   if (r.bytes < 2000) {
-    library.writeMeta(r.dir, { status: "empty" });
-    return notify("Recording was empty", "No audio was captured.");
+    // Nothing captured: drop the placeholder meeting created in the cloud at start,
+    // otherwise it lingers as "recording" and later shows as failed.
+    if (r.cloudId) cloud.deleteMeeting(r.cloudId);
+    library.writeMeta(r.dir, { status: "empty", cloudId: null, cloudUrl: null });
+    return notify("Recording was empty", r.stopReason ? `No audio was captured (${r.stopReason}).` : "No audio was captured — check the microphone and the meeting's audio device in Settings.");
   }
   notify(`Saved: ${r.title}`, r.stopReason ? `${r.stopReason} — ${fmt(durationSec)} recorded.` : `${fmt(durationSec)} recorded. Transcribing…`, () => shell.openPath(r.dir));
 

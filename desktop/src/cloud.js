@@ -130,4 +130,4 @@ const pushCalendar = (events) => call("/calendar", { method: "POST", json: { eve
 
 const webUrl = (hash = "") => `${base()}/${hash}`;
 
-module.exports = { PARTITION, me, createMeeting, finish, getMeeting, exportMd, LiveUpload, uploadFile, uploadSlices, pushCalendar, webUrl, call };
+module.exports = { PARTITION, me, createMeeting, deleteMeeting, finish, getMeeting, exportMd, LiveUpload, uploadFile, uploadSlices, pushCalendar, webUrl, call };
