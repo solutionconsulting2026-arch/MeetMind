@@ -6,7 +6,8 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import * as meetings from "./meetings.js";
 import { config } from "./config.js";
-import { canView } from "./auth.js";
+import { canView, isAdmin } from "./auth.js";
+import * as deploy from "./deploy.js";
 import * as workspace from "./workspace.js";
 import * as tickets from "./tickets.js";
 
@@ -237,6 +238,63 @@ function buildServer(user) {
       }
     },
   );
+
+  // Code deploy into the Azure Repos folder the Jenkins pipeline builds (admins only).
+  if (isAdmin(user)) {
+    server.registerTool(
+      "deploy_status",
+      {
+        title: "Show the code deploy target",
+        description: "Show where push_code deploys (Azure DevOps org / project / repo / branch / folder), the files currently in that folder, which files are always kept (e.g. Dockerfile) and the last commit. Call before push_code.",
+        inputSchema: {},
+      },
+      async () => {
+        try {
+          const st = await deploy.status();
+          return text([
+            `Target: ${st.target}`,
+            `Kept on every push: ${st.keep.join(", ") || "none"}`,
+            st.commit ? `Last commit: ${st.commit.short} ${st.commit.message?.split("\n")[0] || ""} (${st.commit.author || ""}, ${st.commit.date || ""})` : "No commits in this folder yet.",
+            `Files (${st.files.length}):`,
+            ...st.files.map((f) => `- ${f}`),
+          ].join("\n"));
+        } catch (e) {
+          return text(`Deploy is not ready: ${e.message}`);
+        }
+      },
+    );
+    server.registerTool(
+      "push_code",
+      {
+        title: "Push code to the deploy repo",
+        description:
+          "Push a set of files into the fixed deploy folder of the Azure Repos repository (default PRESALES - DEMO SHELL / DigitalLead) in one commit, so the Jenkins pipeline can build the Docker image. The folder's current files are replaced: files not in this push are deleted, except the kept ones (e.g. Dockerfile). Paths are relative to the folder (e.g. 'index.html', 'js/app.js'). First call with overwrite=false to see what would change, show that to the user and ask, then call again with overwrite=true only after they agree.",
+        inputSchema: {
+          files: z.array(z.object({ path: z.string().min(1), content: z.string() })).min(1).max(200),
+          message: z.string().max(400).optional().describe("Commit message"),
+          overwrite: z.boolean().optional().describe("Set true only after the user confirmed replacing the existing code"),
+        },
+      },
+      async ({ files, message, overwrite = false }) => {
+        try {
+          if (!overwrite) {
+            const p = await deploy.preview(files);
+            const lines = [`Target: ${p.target}`, `New: ${p.plan.add.join(", ") || "none"}`, `Replaced: ${p.plan.replace.join(", ") || "none"}`, `Deleted: ${p.plan.remove.join(", ") || "none"}`, `Kept: ${p.plan.keep.join(", ") || "none"}`];
+            if (p.missingDockerfile) lines.push("Warning: there is no Dockerfile in the folder or in this push, so the image build will fail.");
+            if (!p.needsConfirm) {
+              const r = await deploy.push(user, { files, message, confirm: true });
+              return text([...lines, `Pushed: commit ${r.short} ${r.commitUrl}`, r.pipelineUrl ? `Run the pipeline: ${r.pipelineUrl}` : ""].filter(Boolean).join("\n"));
+            }
+            return text([...lines, "", "The folder already has code. Ask the user to confirm, then call push_code again with overwrite=true."].join("\n"));
+          }
+          const r = await deploy.push(user, { files, message, confirm: true });
+          return text([`Pushed to ${r.target}: commit ${r.short}`, r.commitUrl, `Replaced ${r.plan.replace.length}, added ${r.plan.add.length}, deleted ${r.plan.remove.length}, kept ${r.plan.keep.join(", ") || "none"}.`, r.pipelineUrl ? `Run the pipeline: ${r.pipelineUrl}` : ""].filter(Boolean).join("\n"));
+        } catch (e) {
+          return text(`Push failed: ${e.message}`);
+        }
+      },
+    );
+  }
 
   if (config.kb.url && config.kb.url !== "off") {
     server.registerTool(

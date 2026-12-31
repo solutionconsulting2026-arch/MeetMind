@@ -20,7 +20,7 @@ const DEFAULTS = {
   uploadScreen: true, // also sync the screen recording to MeetMind
   micDeviceId: "",
   loopbackDeviceId: "", // macOS: BlackHole / Loopback etc.
-  remindBeforeMin: 1,
+  remindBeforeMin: 2,
   calendar: { useOutlook: true, icsUrls: [], msClientId: "", msTenant: "organizations", msAccount: "" },
   pendingUploads: [], // local folders still to sync
 };

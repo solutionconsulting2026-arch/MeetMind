@@ -34,6 +34,11 @@ async function rawSettings() {
     categories: (s.categories?.length ? s.categories : DEFAULT_CATEGORIES).map((c) => ({ ...c })),
   };
 }
+// Organization + token, shared with the code deploy feature.
+export async function adoAuth() {
+  const s = await rawSettings();
+  return { org: s.org, pat: s.pat };
+}
 const projectOf = (s, c) => c.project || s.project;
 const isReady = (s) => Boolean(s.org && s.pat && s.categories.some((c) => projectOf(s, c)));
 const mask = (v) => (v ? "••••" + String(v).slice(-4) : "");
@@ -110,7 +115,7 @@ export async function saveSettings(body = {}) {
 }
 
 // ---- Azure Boards ----------------------------------------------------------------------
-const orgUrl = (org) => (/^https?:\/\//i.test(org) ? org.replace(/\/$/, "") : `https://dev.azure.com/${encodeURIComponent(org)}`);
+export const orgUrl = (org) => (/^https?:\/\//i.test(org) ? org.replace(/\/$/, "") : `https://dev.azure.com/${encodeURIComponent(org)}`);
 const html = (t = "") => esc(t).replace(/\n/g, "<br>");
 function esc(s = "") {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);

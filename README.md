@@ -112,6 +112,18 @@ Set `APP_PASSWORD` to turn on sign-in. The built-in **admin** account signs in w
 - **Claude connector**: each user creates a personal connector link under *Connect to Claude*; Claude then sees only that user's meetings. The `MCP_TOKEN` link acts as the admin.
 - Passwords are stored as scrypt hashes and connector tokens as SHA-256 hashes (`users/users.json` in storage). Sessions are signed cookies (30 days); set `SESSION_SECRET` to rotate them independently.
 
+## Deploy code to Azure Repos (Jenkins image build)
+
+Admins get a **Deploy** page (`#/deploy`) that pushes a front end into the folder your Jenkins pipeline builds. The default target is `PRESALES - DEMO SHELL` › `main` › `DigitalLead/`.
+
+1. **Add code.** Drop files, a folder or a `.zip`, or describe the page and click **Generate with AI**. You can edit any file before you push.
+2. **Push.** MeetMind compares your files with the folder. If the folder already has code, you see what will be deleted, overwritten, added and kept, and you click **Overwrite & push**. The folder is then replaced in a single commit, so the image only contains the new code. The `Dockerfile` (plus anything you add under *Always keep*) is never deleted. A shared top folder in an upload, such as `my-site/index.html`, is stripped, so files land directly in `DigitalLead/`.
+3. **Build.** Click **Open Jenkins**, or **Run pipeline** if a Jenkins user and API token are saved and Jenkins can be reached from the internet.
+
+**Token:** the Azure DevOps token needs **Code (Read & write)**. By default the page uses the Tickets token. If that token only has Work Items, create one with Code added and paste it under Deploy › Settings.
+
+**From Claude:** the MCP tools `deploy_status` and `push_code` do the same. Claude previews first and asks before replacing existing code.
+
 ## Connect to Claude
 
 The app runs an MCP server at `PUBLIC_URL/mcp/<MCP_TOKEN>`.

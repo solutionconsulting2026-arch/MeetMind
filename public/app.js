@@ -14,7 +14,7 @@ const api = async (url, opts = {}) => {
     body: opts.body && !(opts.body instanceof Blob) && typeof opts.body !== "string" ? JSON.stringify(opts.body) : opts.body,
   });
   if (r.status === 401 && url !== "/auth/login") showLogin();
-  if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || r.statusText), { status: r.status });
+  if (!r.ok) { const data = await r.json().catch(() => ({})); throw Object.assign(new Error(data.error || r.statusText), { status: r.status, data }); }
   return r.status === 204 ? null : r.json();
 };
 let CONFIG = {};
@@ -57,6 +57,10 @@ const ICONS = {
   bug: '<rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 7V4M9 4l1.5 3M15 4l-1.5 3M3 12h4M17 12h4M4 18l3-2M20 18l-3-2M4 6l3 2M20 6l-3 2"/>',
   cloud: '<path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.6 1.5A3.5 3.5 0 0 0 7 18z"/>',
   ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  code: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 4l-4 16"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-12 7"/>',
+  rocket: '<path d="M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2M9 11l4 4M14 4c3 0 6 3 6 6l-7 7-6-6z"/><circle cx="15" cy="9" r="1.5"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
 const icon = (name) => `<i data-i="${name}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ""}</svg></i>`;
@@ -1323,6 +1327,7 @@ function drawPalette() {
     { g: "Go to", t: "Meetings", i: "video", run: go("#/meetings"), k: "G M" },
     { g: "Go to", t: "Tasks", i: "check", run: go("#/tasks"), k: "G T" },
     { g: "Go to", t: "Tickets — raise a bug or DevOps request", i: "ticket", run: go("#/tickets") },
+    ...(isAdmin() ? [{ g: "Go to", t: "Deploy code — push to Azure Repo", i: "code", run: go("#/deploy") }] : []),
     { g: "Go to", t: "Follow-ups", i: "reply", run: go("#/followups"), k: "G F" },
     { g: "Go to", t: "Action items", i: "list", run: go("#/actions") },
     { g: "Actions", t: "New task", i: "plus", run: () => openTask(), k: "N" },
@@ -1653,6 +1658,265 @@ function bindTicketSettings(st) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Deploy: push code into the Azure Repos folder the Jenkins pipeline builds
+// ---------------------------------------------------------------------------
+let DEPLOY = { files: [], tab: "upload", result: null };
+const kb = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+const b64 = (buf) => { let s = ""; const a = new Uint8Array(buf); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000)); return btoa(s); };
+const fromB64Text = (b) => new TextDecoder().decode(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)));
+const payload = () => DEPLOY.files.map((f) => (f.base64 != null ? { path: f.path, base64: f.base64 } : { path: f.path, content: f.content }));
+
+async function renderDeploy(showSettings = false) {
+  const st = await api("/admin/deploy/settings").catch((e) => ({ error: e.message }));
+  main.innerHTML = `
+    <div class="head"><div><h1>Deploy code</h1>
+      <div class="muted">Upload or generate a page, push it into the build folder, then run the Jenkins pipeline.</div></div>
+      <a class="btn" href="#/deploy/${showSettings ? "" : "settings"}">${icon(showSettings ? "x" : "gear")}${showSettings ? "Close settings" : "Settings"}</a></div>
+    ${st.error ? `<div class="banner">${esc(st.error)}</div>` : ""}
+    ${!st.error && !st.ready ? `<div class="banner">Connect Azure DevOps first: add the organization and token in <a href="#/tickets/settings">Tickets → Settings</a>, or a token with <b>Code: Read &amp; write</b> in <a href="#/deploy/settings">Deploy → Settings</a>.</div>` : ""}
+    ${showSettings ? deploySettingsHtml(st) : ""}
+    <div class="dp-flow">
+      ${[["board", "Repository", st.repo, st.repoUrl], ["branch", "Branch", st.branch], ["folder", "Build folder", `${st.folder || ""}/`], ["rocket", "Pipeline", st.pipelineUrl ? "Jenkins job" : "not linked", st.pipelineUrl]]
+        .map(([i, k, v, href], n) => `${n ? `<span class="dp-arrow">${icon("arrow")}</span>` : ""}<div class="dp-step">${icon(i)}<div><small>${k}</small>${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(v || "—")}</a>` : `<b>${esc(v || "—")}</b>`}</div></div>`).join("")}
+    </div>
+    <div class="dp-grid">
+      <section class="card dp-src">
+        <div class="dp-tabs">
+          <button type="button" class="tab ${DEPLOY.tab === "upload" ? "on" : ""}" data-tab="upload">${icon("upload")}Upload</button>
+          <button type="button" class="tab ${DEPLOY.tab === "ai" ? "on" : ""}" data-tab="ai">${icon("spark")}Generate with AI</button>
+        </div>
+        <div id="dpUpload" ${DEPLOY.tab === "upload" ? "" : "hidden"}>
+          <label class="dp-drop" id="dpDrop">${icon("upload")}<b>Drop files, a folder or a .zip here</b><span>or choose:</span>
+            <span class="dp-pick"><button type="button" class="btn sm" id="dpPickFiles">Files</button><button type="button" class="btn sm" id="dpPickDir">Folder</button><button type="button" class="btn sm" id="dpPickZip">.zip</button></span></label>
+          <input type="file" id="dpFiles" multiple hidden /><input type="file" id="dpDir" webkitdirectory multiple hidden /><input type="file" id="dpZip" accept=".zip" hidden />
+        </div>
+        <div id="dpAi" ${DEPLOY.tab === "ai" ? "" : "hidden"}>
+          <textarea id="dpPrompt" rows="3" placeholder="e.g. A loan application journey for RHB SME: landing page, 3-step form (business details, documents, review) and a thank-you screen, RHB colours"></textarea>
+          <div class="dp-row"><label class="muted"><input type="checkbox" id="dpRefine" ${DEPLOY.files.length ? "checked" : "disabled"}> Change the files below instead of starting fresh</label>
+            <button type="button" class="btn primary" id="dpGen">${icon("spark")}Generate</button></div>
+          <div class="status" id="dpGenMsg"></div>
+        </div>
+        <div class="dp-staged">
+          <div class="dp-staged-h"><b>Files to push</b><span class="muted" id="dpCount"></span>${DEPLOY.files.length ? `<button type="button" class="linkish" id="dpClear">Clear</button>` : ""}</div>
+          <div id="dpList"></div>
+          <div id="dpPlan" class="dp-plan"></div>
+        </div>
+        <div class="dp-foot">
+          <input id="dpMsg" class="input" placeholder="Commit message, e.g. RHB SME loan journey v2" maxlength="300" />
+          <button type="button" class="btn primary" id="dpPush" ${DEPLOY.files.length && st.ready ? "" : "disabled"}>${icon("rocket")}Push to Azure Repo</button>
+        </div>
+        <div id="dpResult"></div>
+      </section>
+      <aside class="dp-side">
+        <section class="panel"><div class="panel-h"><h3>${icon("folder")}In ${esc(st.folder || "folder")}/ now</h3><span class="muted" id="dpRepoCount"></span></div>
+          <div class="panel-b" id="dpRepo"><p class="empty">${st.ready ? "Loading…" : "Not connected"}</p></div></section>
+        <section class="panel"><div class="panel-h"><h3>${icon("clock")}Recent pushes</h3></div><div class="panel-b" id="dpHist"></div></section>
+      </aside>
+    </div>`;
+  paintIcons(main);
+  if (showSettings) bindDeploySettings();
+  bindDeploy(st);
+  drawStaged(st);
+  if (DEPLOY.result) showDeployResult(DEPLOY.result);
+  if (st.ready) loadRepoSide(st);
+  api("/admin/deploy/history").then((h) => {
+    $("#dpHist").innerHTML = h.length ? h.slice(0, 8).map((x) => `<div class="dp-hist"><a href="${esc(x.commitUrl)}" target="_blank" rel="noopener"><code>${esc((x.commitId || "").slice(0, 8))}</code></a><span>${esc(x.message || "Deploy")}<small>${esc(x.by)} · ${new Date(x.at).toLocaleString()} · ${x.files} file${x.files === 1 ? "" : "s"}${x.removed ? `, ${x.removed} removed` : ""}</small></span></div>`).join("") : `<p class="empty">No pushes yet.</p>`;
+  }).catch(() => {});
+}
+
+async function loadRepoSide(st) {
+  try {
+    const r = await api("/admin/deploy/status");
+    $("#dpRepoCount").textContent = r.files.length;
+    $("#dpRepo").innerHTML = `${r.commit ? `<div class="dp-commit">Last change <code>${esc(r.commit.short)}</code> ${esc((r.commit.message || "").split("\n")[0])}<small>${esc(r.commit.author || "")} · ${r.commit.date ? new Date(r.commit.date).toLocaleString() : ""}</small></div>` : ""}
+      ${r.files.length ? `<ul class="dp-files">${r.files.map((f) => `<li>${esc(f)}${r.keep.includes(f) ? ` <span class="pill ready">kept</span>` : ""}</li>`).join("")}</ul>` : `<p class="empty">Empty — the first push creates it.</p>`}`;
+  } catch (e) {
+    $("#dpRepo").innerHTML = `<p class="status err">${esc(e.message)}</p>`;
+  }
+}
+
+let planTimer;
+function drawStaged(st) {
+  const list = $("#dpList");
+  if (!list) return;
+  $("#dpCount").textContent = DEPLOY.files.length ? `${DEPLOY.files.length} · ${kb(DEPLOY.files.reduce((n, f) => n + f.size, 0))}` : "";
+  list.innerHTML = DEPLOY.files.length
+    ? `<ul class="dp-files staged">${DEPLOY.files.map((f, i) => `<li><button type="button" class="linkish" data-edit="${i}" title="View / edit">${esc(f.path)}</button><small>${kb(f.size)}</small><button type="button" class="icon-btn" data-rm="${i}" title="Remove">${icon("x")}</button></li>`).join("")}</ul>`
+    : `<p class="empty">Nothing yet — upload files or generate them.</p>`;
+  paintIcons(list);
+  list.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => { DEPLOY.files.splice(Number(b.dataset.rm), 1); renderDeploy(); }));
+  list.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => editStaged(Number(b.dataset.edit))));
+  const push = $("#dpPush");
+  if (push) push.disabled = !(DEPLOY.files.length && st.ready);
+  clearTimeout(planTimer);
+  $("#dpPlan").innerHTML = "";
+  if (DEPLOY.files.length && st.ready) planTimer = setTimeout(async () => {
+    try {
+      const p = await api("/admin/deploy/preview", { method: "POST", body: { files: payload() } });
+      const c = p.plan;
+      $("#dpPlan").innerHTML = `<div class="dp-chips">${[["add", "New", c.add], ["replace", "Replace", c.replace], ["remove", "Delete", c.remove], ["keep", "Keep", c.keep]]
+        .map(([k, l, a]) => `<span class="dp-chip ${k}" title="${esc(a.join("\n"))}"><b>${a.length}</b>${l}</span>`).join("")}</div>
+        ${p.missingDockerfile ? `<div class="status err">No Dockerfile in the folder or the upload — the image build will fail.</div>` : ""}`;
+    } catch (e) { $("#dpPlan").innerHTML = `<div class="status err">${esc(e.message)}</div>`; }
+  }, 400);
+}
+
+function editStaged(i) {
+  const f = DEPLOY.files[i];
+  let text = f.content;
+  if (text == null) { try { text = fromB64Text(f.base64); } catch { text = null; } }
+  if (text == null || /\.(zip|png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf)$/i.test(f.path)) return toast("Binary file — remove and re-upload to change it");
+  dialog(`<h2>${esc(f.path)}</h2><textarea id="dpEdit" rows="22" class="mono" spellcheck="false">${esc(text)}</textarea>
+    <div class="dlg-foot"><button class="btn" type="button" onclick="document.getElementById('dlg').close()">Cancel</button><button class="btn primary" type="button" id="dpEditSave">Save</button></div>`);
+  $("#dpEditSave").onclick = () => {
+    const v = $("#dpEdit").value;
+    DEPLOY.files[i] = { path: f.path, content: v, size: new Blob([v]).size };
+    $("#dlg").close();
+    renderDeploy();
+  };
+}
+
+async function stageFiles(fileList) {
+  const add = [];
+  for (const file of fileList) {
+    const rel = file.webkitRelativePath || file.relPath || file.name;
+    add.push({ path: rel, base64: b64(await file.arrayBuffer()), size: file.size });
+  }
+  const byPath = new Map(DEPLOY.files.map((f) => [f.path, f]));
+  add.forEach((f) => byPath.set(f.path, f));
+  DEPLOY.files = [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+  DEPLOY.result = null;
+  renderDeploy();
+}
+
+// Walk a dropped folder (DataTransferItem.webkitGetAsEntry).
+async function droppedFiles(dt) {
+  const out = [];
+  const walk = (entry, prefix) => new Promise((resolve) => {
+    if (entry.isFile) entry.file((f) => { f.relPath = prefix + f.name; out.push(f); resolve(); }, resolve);
+    else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      const all = [];
+      const next = () => reader.readEntries(async (ents) => {
+        if (!ents.length) { for (const e of all) await walk(e, `${prefix}${entry.name}/`); resolve(); }
+        else { all.push(...ents); next(); }
+      }, resolve);
+      next();
+    } else resolve();
+  });
+  const entries = [...dt.items].map((it) => it.webkitGetAsEntry?.()).filter(Boolean);
+  if (!entries.length) return [...dt.files];
+  for (const e of entries) await walk(e, "");
+  return out;
+}
+
+function bindDeploy(st) {
+  main.querySelectorAll(".dp-tabs [data-tab]").forEach((b) => (b.onclick = () => { DEPLOY.tab = b.dataset.tab; renderDeploy(); }));
+  $("#dpClear")?.addEventListener("click", () => { DEPLOY.files = []; DEPLOY.result = null; renderDeploy(); });
+  const drop = $("#dpDrop");
+  if (drop) {
+    $("#dpPickFiles").onclick = (e) => { e.preventDefault(); $("#dpFiles").click(); };
+    $("#dpPickDir").onclick = (e) => { e.preventDefault(); $("#dpDir").click(); };
+    $("#dpPickZip").onclick = (e) => { e.preventDefault(); $("#dpZip").click(); };
+    for (const id of ["dpFiles", "dpDir", "dpZip"]) $(`#${id}`).onchange = (e) => stageFiles([...e.target.files]).catch(fail);
+    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+    drop.ondragleave = () => drop.classList.remove("over");
+    drop.ondrop = async (e) => { e.preventDefault(); drop.classList.remove("over"); stageFiles(await droppedFiles(e.dataTransfer)).catch(fail); };
+  }
+  $("#dpGen")?.addEventListener("click", async () => {
+    const prompt = $("#dpPrompt").value.trim();
+    if (!prompt) return $("#dpPrompt").focus();
+    const btn = $("#dpGen"); btn.disabled = true; btn.textContent = "Generating…";
+    $("#dpGenMsg").className = "status"; $("#dpGenMsg").textContent = "Writing the code — this can take up to a minute.";
+    try {
+      const refine = $("#dpRefine").checked;
+      const current = refine ? DEPLOY.files.filter((f) => f.size < 60000).map((f) => ({ path: f.path, content: f.content ?? (() => { try { return fromB64Text(f.base64); } catch { return ""; } })() })) : [];
+      const r = await api("/admin/deploy/generate", { method: "POST", body: { prompt, current } });
+      const byPath = new Map((refine ? DEPLOY.files : []).map((f) => [f.path, f]));
+      r.files.forEach((f) => byPath.set(f.path, { path: f.path, content: f.content, size: new Blob([f.content]).size }));
+      DEPLOY.files = [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+      DEPLOY.result = null;
+      if (!$("#dpMsg").value && r.summary) DEPLOY.msg = r.summary;
+      toast(`Generated ${r.files.length} file${r.files.length === 1 ? "" : "s"}`);
+      await renderDeploy();
+      if (DEPLOY.msg) $("#dpMsg").value = DEPLOY.msg;
+    } catch (e) { $("#dpGenMsg").className = "status err"; $("#dpGenMsg").textContent = e.message; btn.disabled = false; btn.innerHTML = `${icon("spark")}Generate`; }
+  });
+  $("#dpPush").onclick = () => doPush(false);
+}
+
+async function doPush(confirm) {
+  const btn = $("#dpPush");
+  const message = $("#dpMsg").value.trim();
+  btn.disabled = true; btn.textContent = "Pushing…";
+  try {
+    const r = await api("/admin/deploy/push", { method: "POST", body: { files: payload(), message, confirm } });
+    DEPLOY.result = r; DEPLOY.files = []; DEPLOY.msg = "";
+    toast(`Pushed ${r.short} to ${r.target.split(" / ").slice(-1)[0]}`);
+    renderDeploy();
+  } catch (e) {
+    btn.disabled = false; btn.innerHTML = `${icon("rocket")}Push to Azure Repo`;
+    if (e.status === 409 && e.data?.needsConfirm) return confirmOverwrite(e.data.plan);
+    fail(e);
+  }
+}
+
+function confirmOverwrite(plan) {
+  const group = (cls, title, a) => (a.length ? `<div class="dp-pgroup ${cls}"><b>${title} (${a.length})</b><ul>${a.slice(0, 60).map((p) => `<li>${esc(p)}</li>`).join("")}${a.length > 60 ? `<li>… ${a.length - 60} more</li>` : ""}</ul></div>` : "");
+  dialog(`<h2>Replace the code in the build folder?</h2>
+    <p class="muted">The folder already has code. Pushing replaces it in one commit so the image builds only your new files.</p>
+    <div class="dp-pgroups">${group("remove", "Deleted", plan.remove)}${group("replace", "Overwritten", plan.replace)}${group("add", "Added", plan.add)}${group("keep", "Kept as is", plan.keep)}</div>
+    <div class="dlg-foot"><button class="btn" type="button" onclick="document.getElementById('dlg').close()">Cancel</button><button class="btn danger" type="button" id="dpConfirm">${icon("rocket")}Overwrite &amp; push</button></div>`);
+  paintIcons($("#dlg"));
+  $("#dpConfirm").onclick = () => { $("#dlg").close(); doPush(true); };
+}
+
+function showDeployResult(r) {
+  const box = $("#dpResult");
+  if (!box) return;
+  box.innerHTML = `<div class="dp-done">${icon("tick")}<div><b>Pushed commit <a href="${esc(r.commitUrl)}" target="_blank" rel="noopener"><code>${esc(r.short)}</code></a></b>
+    <small>${r.plan.add.length} added · ${r.plan.replace.length} replaced · ${r.plan.remove.length} deleted${r.plan.keep.length ? ` · kept ${esc(r.plan.keep.join(", "))}` : ""}</small></div>
+    <span class="dp-done-act">${r.canTrigger ? `<button type="button" class="btn primary sm" id="dpRun">${icon("rocket")}Run pipeline</button>` : ""}${r.pipelineUrl ? `<a class="btn sm" href="${esc(r.pipelineUrl)}" target="_blank" rel="noopener">${icon("ext")}Open Jenkins</a>` : `<a class="btn sm" href="#/deploy/settings">Link Jenkins job</a>`}</span></div>`;
+  paintIcons(box);
+  $("#dpRun")?.addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    try { await api("/admin/deploy/trigger", { method: "POST" }); toast("Pipeline started in Jenkins"); }
+    catch (err) { fail(err); e.target.disabled = false; }
+  });
+}
+
+function deploySettingsHtml(st) {
+  return `<form class="card tk-settings" id="dpSet">
+    <h3>${icon("board")}Target repository</h3>
+    <div class="tk-grid two">
+      <label class="field"><span>Project</span><input name="project" value="${esc(st.project || "")}" placeholder="PRESALES - DEMO SHELL" /></label>
+      <label class="field"><span>Repository</span><input name="repo" value="${esc(st.repo || "")}" placeholder="PRESALES - DEMO SHELL" /></label>
+      <label class="field"><span>Branch</span><input name="branch" value="${esc(st.branch || "")}" placeholder="main" /></label>
+      <label class="field"><span>Build folder</span><input name="folder" value="${esc(st.folder || "")}" placeholder="DigitalLead" /></label>
+      <label class="field"><span>Always keep (comma-separated)</span><input name="keep" value="${esc((st.keep || []).join(", "))}" placeholder="Dockerfile, nginx.conf.template" /></label>
+      <label class="field"><span>Code token (optional)</span><input name="pat" type="password" value="${esc(st.pat || "")}" placeholder="${st.usesTicketsToken ? "Using the Tickets token" : ""}" autocomplete="off" /></label>
+    </div>
+    <div class="help muted">Organization <b>${esc(st.org || "—")}</b> comes from Tickets settings. The token needs <b>Code: Read &amp; write</b> — if the Tickets token only has Work Items, create one with Code added and paste it here.</div>
+    <h3>${icon("rocket")}Jenkins pipeline</h3>
+    <div class="tk-grid two">
+      <label class="field"><span>Job link</span><input name="pipelineUrl" value="${esc(st.pipelineUrl || "")}" placeholder="https://jenkins…/job/digital-lead-image" /></label>
+      <label class="field"><span>Jenkins user (optional)</span><input name="jenkinsUser" value="${esc(st.jenkinsUser || "")}" autocomplete="off" /></label>
+      <label class="field"><span>Jenkins API token (optional)</span><input name="jenkinsToken" type="password" value="${esc(st.jenkinsToken || "")}" autocomplete="off" /></label>
+    </div>
+    <div class="help muted">With user + API token, “Run pipeline” starts the job right after a push. Jenkins must be reachable from the internet for that; otherwise “Open Jenkins” takes you to the job to click Build.</div>
+    <div class="tk-foot"><span class="status" id="dpSetMsg"></span><button class="btn primary" type="submit">Save settings</button></div>
+  </form>`;
+}
+function bindDeploySettings() {
+  $("#dpSet").onsubmit = async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    try { await api("/admin/deploy/settings", { method: "PUT", body }); toast("Deploy settings saved"); location.hash = "#/deploy"; }
+    catch (err) { $("#dpSetMsg").className = "status err"; $("#dpSetMsg").textContent = err.message; }
+  };
+}
+
 function route() {
   const [, page = "", id] = location.hash.split("/");
   if (ME?.mustChangePassword && page !== "account") { location.hash = "#/account"; return; }
@@ -1668,6 +1932,7 @@ function route() {
   else if (page === "followups") renderTasks("followup");
   else if (page === "team") renderTeam();
   else if (page === "tickets") renderTickets(id === "settings");
+  else if (page === "deploy" && isAdmin()) renderDeploy(id === "settings");
   else if (page === "actions") renderActions();
   else if (page === "account") renderAccount();
   else renderHome();
@@ -1684,6 +1949,7 @@ async function boot(me) {
   $("#meRole").textContent = ME.role === "admin" ? "Admin" : "Member";
   $("#meAvatar").outerHTML = avatar(ME.name || ME.username, "");
   $("#teamLink").hidden = !isAdmin();
+  $("#deployLink").hidden = !isAdmin();
   [CONFIG, MEMBERS] = await Promise.all([api("/config"), api("/team/members").catch(() => [{ id: ME.id, name: ME.name || ME.username, username: ME.username }])]);
   refreshList().catch(() => {});
   refreshCounts();

@@ -72,12 +72,12 @@ async function pickModel(s) {
   const ids = ((await r.json()).data || []).map((m) => m.id);
   return PREFERRED.find((p) => ids.includes(p)) || ids.find((i) => !/whisper|guard|tts|playai|orpheus/i.test(i));
 }
-async function chatJSON(s, system, user) {
+async function chatJSON(s, system, user, maxTokens = 4000) {
   const r = await call(s, {
     messages: [{ role: "system", content: system }, { role: "user", content: user }],
     response_format: { type: "json_object" },
     temperature: 0.2,
-    max_tokens: 4000,
+    max_tokens: maxTokens,
   });
   const j = await r.json();
   const out = j.choices?.[0]?.message?.content || "{}";
@@ -126,10 +126,10 @@ function chunks(text) {
 }
 
 // One JSON answer for a short task (e.g. drafting a ticket from a sentence).
-export async function json(system, user) {
+export async function json(system, user, { maxTokens } = {}) {
   const s = await settings();
   if (!s.key) throw new Error("No AI key configured.");
-  return chatJSON(s, system, user);
+  return chatJSON(s, system, user, maxTokens);
 }
 
 export async function summarize(meeting) {
