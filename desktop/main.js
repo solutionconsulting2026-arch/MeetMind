@@ -2,7 +2,7 @@
 // offers to record, saves the recording locally and syncs it to MeetMind for the
 // transcript and action items.
 const {
-  app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, dialog, session, desktopCapturer, nativeImage, screen, systemPreferences,
+  app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, dialog, session, desktopCapturer, nativeImage, screen, systemPreferences, powerMonitor,
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -335,15 +335,28 @@ function onMeetingStart(scan) {
 // Calendar reminders: "starts in 1 min — Join & record".
 function reminderLoop() {
   const s = settings.load();
+  if (!s.remindBeforeMin || rec) return;
   const now = Date.now();
   for (const ev of calendar.list()) {
     const t = Date.parse(ev.start) - now;
-    if (!ev.joinUrl || reminded.has(ev.id) || t > s.remindBeforeMin * 60e3 || t < -5 * 60e3) continue;
+    // Every timed meeting gets a reminder, with or without a join link.
+    if (reminded.has(ev.id) || t > s.remindBeforeMin * 60e3 || t < -3 * 60e3) continue;
+    if (Date.parse(ev.end) - Date.parse(ev.start) >= 20 * 3600e3) continue; // all-day style blocks
     reminded.add(ev.id);
-    notify(`${ev.subject} ${t > 0 ? `starts in ${Math.max(1, Math.round(t / 60e3))} min` : "has started"}`, "Click to join and record.", () => joinAndRecord(ev));
+    showReminder(ev, t);
+    break; // one pop-up at a time; the next one comes on the following tick
   }
 }
 
+// Reminders use MeetMind's own always-on-top pop-up: Windows notifications are hidden by
+// Focus Assist / Do not disturb (e.g. while presenting), which made them arrive late or never.
+function showReminder(ev, msUntil) {
+  const when = msUntil > 30e3 ? `Starts in ${Math.max(1, Math.round(msUntil / 60e3))} min` : msUntil > -30e3 ? "Starting now" : "Started";
+  showPrompt({
+    mode: "reminder", key: ev.id, when, title: ev.subject, platform: ev.platform || "Meeting", calendar: ev, hasLink: Boolean(ev.joinUrl),
+  });
+  if (process.platform === "win32") promptWin?.flashFrame?.(true);
+}
 function joinAndRecord(ev) {
   det.armed = ev;
   det.promptedKeys.add(ev.id);
@@ -359,10 +372,18 @@ async function refreshCalendar() {
   homeWin?.webContents.send("calendar:changed");
 }
 
+let signInNudged = false;
 async function refreshUser() {
   const before = user?.id;
-  try { user = await cloud.me(); } catch { /* offline */ }
+  let reachable = true;
+  try { user = await cloud.me(); } catch { reachable = false; /* offline */ }
   if (user && user.id !== before) retryPending();
+  // Signed out (e.g. after the server address changed): recordings would pile up unsynced.
+  if (reachable && !user && !signInNudged && settings.load().uploadToCloud) {
+    signInNudged = true;
+    notify("Sign in to MeetMind", "You are signed out, so recordings stay on this PC. Click to sign in.", () => showWeb());
+  }
+  if (user) signInNudged = false;
   pushState();
 }
 
@@ -457,11 +478,16 @@ ipcMain.on("widget:stop", () => stopRecording());
 ipcMain.on("widget:keep", () => { if (rec) { rec.trigger = "manual"; rec.endingIn = null; pushState(); } });
 ipcMain.on("widget:mute", () => { if (rec) { rec.muted = !rec.muted; captureWin?.webContents.send("capture:mute", rec.muted); pushState(); } });
 ipcMain.on("widget:open", () => showHome());
-ipcMain.on("prompt:answer", (e, { record, always }) => {
+ipcMain.on("prompt:answer", (e, { record, always, action }) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   const info = win?.info;
   if (always) settings.save({ onDetect: "always" });
-  if (record && info) startRecording({ title: info.title, calendar: info.calendar, platform: info.platform, trigger: "prompt" });
+  if (info?.mode === "reminder") {
+    const ev = info.calendar;
+    if (action === "join" && ev?.joinUrl) joinAndRecord(ev);
+    else if (action === "arm" && ev) { det.armed = ev; det.promptedKeys.add(ev.id); pushState(); }
+    else if (action === "record" && ev) startRecording({ title: ev.subject, calendar: ev, platform: ev.platform, trigger: "prompt" });
+  } else if (record && info) startRecording({ title: info.title, calendar: info.calendar, platform: info.platform, trigger: "prompt" });
   win?.close();
 });
 
@@ -532,8 +558,13 @@ app.whenReady().then(async () => {
 
   await refreshUser();
   await refreshCalendar();
-  setInterval(refreshCalendar, 5 * 60e3);
-  setInterval(reminderLoop, 20e3);
+  setInterval(refreshCalendar, 2 * 60e3);
+  setInterval(refreshUser, 5 * 60e3);
+  setInterval(reminderLoop, 10e3);
+  // Timers stall while the PC sleeps: catch up as soon as it wakes or is unlocked.
+  const catchUp = async () => { await refreshUser(); await refreshCalendar(); reminderLoop(); retryPending(); };
+  powerMonitor.on("resume", () => setTimeout(catchUp, 5000));
+  powerMonitor.on("unlock-screen", () => setTimeout(catchUp, 2000));
   setInterval(() => { if (rec) pushState(); }, 1000);
   setInterval(retryPending, 10 * 60e3);
   retryPending();

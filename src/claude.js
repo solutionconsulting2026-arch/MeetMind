@@ -54,10 +54,10 @@ export async function provider() {
 }
 
 // Short JSON task on whichever model is configured.
-export async function json(system, user) {
-  if (!client) return groq.json(system, user);
+export async function json(system, user, { maxTokens } = {}) {
+  if (!client) return groq.json(system, user, { maxTokens });
   const r = await client.messages.create({
-    model: config.claude.model, max_tokens: 4000,
+    model: config.claude.model, max_tokens: Math.max(4000, maxTokens || 0),
     system: `${system}\nReply with the JSON object only.`,
     messages: [{ role: "user", content: user }],
   });

@@ -5,6 +5,7 @@ import { waitUntil } from "@vercel/functions";
 import { config, isServerless } from "./src/config.js";
 import * as meetings from "./src/meetings.js";
 import * as tickets from "./src/tickets.js";
+import * as deploy from "./src/deploy.js";
 import * as tasks from "./src/tasks.js";
 import * as workspace from "./src/workspace.js";
 import * as actions from "./src/actions.js";
@@ -98,6 +99,24 @@ admin.post("/tickets/import/:wid", wrap(async (req, res) => res.json(await ticke
 admin.get("/tickets/fields", wrap(async (req, res) => res.json(await tickets.typeFields(String(req.query.project || ""), String(req.query.type || "")))));
 admin.get("/tickets/types", wrap(async (req, res) => res.json(await tickets.workItemTypes(String(req.query.project || "")))));
 admin.post("/tickets/test", wrap(async (_req, res) => res.json(await tickets.testConnection())));
+// ---- Code deploy (Azure Repos folder for the Jenkins image build) ----
+admin.get("/deploy/settings", wrap(async (_req, res) => res.json(await deploy.publicSettings())));
+admin.put("/deploy/settings", wrap(async (req, res) => res.json(await deploy.saveSettings(req.body || {}))));
+admin.get("/deploy/status", wrap(async (_req, res) => res.json(await deploy.status())));
+admin.get("/deploy/history", wrap(async (_req, res) => res.json(await deploy.history())));
+admin.post("/deploy/preview", wrap(async (req, res) => res.json(await deploy.preview(req.body?.files))));
+admin.post("/deploy/generate", wrap(async (req, res) => res.json(await deploy.generate(req.body?.prompt, req.body?.current))));
+admin.post("/deploy/trigger", wrap(async (_req, res) => res.json(await deploy.triggerPipeline())));
+admin.post(
+  "/deploy/push",
+  wrap(async (req, res) => {
+    try {
+      res.json(await deploy.push(req.user, req.body || {}));
+    } catch (e) {
+      res.status(e.status || 500).json({ error: e.message, plan: e.plan, needsConfirm: e.needsConfirm });
+    }
+  }),
+);
 admin.post("/tickets/test-teams/:id", wrap(async (req, res) => res.json(await tickets.testTeams(req.params.id))));
 api.use("/admin", admin);
 

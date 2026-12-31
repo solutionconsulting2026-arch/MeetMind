@@ -174,7 +174,7 @@ async function renderSettings() {
     <label>When the meeting ends</label>
     <div class="checks"><label><input type="checkbox" id="autoStop" ${s.autoStop ? "checked" : ""}> Stop recording automatically (30 s after the meeting window closes)</label></div>
     <label>Reminder</label>
-    <div class="inline"><input type="number" id="remindBeforeMin" min="0" max="30" value="${s.remindBeforeMin}" style="width:80px"> minutes before a meeting with a join link (0 = off)</div>
+    <div class="inline"><input type="number" id="remindBeforeMin" min="0" max="30" value="${s.remindBeforeMin}" style="width:80px"> minutes before each meeting (0 = off)</div>
   </div>
 
   <h2>Audio</h2>

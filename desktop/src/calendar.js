@@ -7,7 +7,7 @@ const ical = require("node-ical");
 const settings = require("./settings");
 const { titleMatchesSubject } = require("./detect");
 
-const LINK = /(https:\/\/(?:teams\.microsoft\.com\/l\/meetup-join|teams\.live\.com\/meet|[\w.-]*zoom\.us\/[jw]|meet\.google\.com|[\w.-]*webex\.com\/(?:meet|join|[\w.-]+\/j\.php))[^\s"<>)\]]*)/i;
+const LINK = /(https:\/\/(?:teams\.microsoft\.com\/(?:l\/meetup-join|l\/meet|meet)\/|teams\.live\.com\/meet|[\w.-]*zoom\.us\/[jw]|meet\.google\.com|[\w.-]*webex\.com\/(?:meet|join|[\w.-]+\/j\.php))[^\s"<>)\]]*)/i;
 const platformOf = (url = "", hint = "") =>
   /teams/i.test(url) || /teams/i.test(hint) ? "Teams" : /zoom/i.test(url) ? "Zoom" : /meet\.google/i.test(url) ? "Google Meet" : /webex/i.test(url) ? "Webex" : "";
 const val = (v) => (v == null ? "" : typeof v === "object" ? v.val ?? v.params?.CN ?? "" : String(v));
@@ -73,8 +73,14 @@ function Add-Appt($a) {
   if ($a.End -lt $from -or $a.Start -gt $to) { return }
   $k = [string]$a.GlobalAppointmentID + '|' + $a.Start.ToString('o')
   if ($seen.ContainsKey($k)) { return }; $seen[$k] = 1
-  $body = ''; try { $body = [string]$a.Body; if ($body.Length -gt 6000) { $body = $body.Substring(0, 6000) } } catch {}
-  [void]$out.Add([pscustomobject]@{ uid = $a.GlobalAppointmentID; subject = $a.Subject; start = $a.Start.ToUniversalTime().ToString('o'); end = $a.End.ToUniversalTime().ToString('o'); organizer = $a.Organizer; attendees = $a.RequiredAttendees; location = $a.Location; body = $body })
+  $body = ''; $link = ''
+  try {
+    $full = [string]$a.Location + ' ' + [string]$a.Body
+    $m = [regex]::Match($full, 'https://(teams\\.microsoft\\.com/(l/meetup-join|l/meet|meet)/|teams\\.live\\.com/meet|[\\w.-]*zoom\\.us/[jw]|meet\\.google\\.com|[\\w.-]*webex\\.com/)[^\\s"<>\\)\\]]*')
+    if ($m.Success) { $link = $m.Value }
+    $body = [string]$a.Body; if ($body.Length -gt 6000) { $body = $body.Substring(0, 6000) }
+  } catch {}
+  [void]$out.Add([pscustomobject]@{ uid = $a.GlobalAppointmentID; subject = $a.Subject; start = $a.Start.ToUniversalTime().ToString('o'); end = $a.End.ToUniversalTime().ToString('o'); organizer = $a.Organizer; attendees = $a.RequiredAttendees; location = $a.Location; body = $body; link = $link })
   $script:found++
 }
 $stores = New-Object System.Collections.ArrayList
@@ -149,7 +155,7 @@ function parseOutlook(text) {
   const seen = new Set();
   return rows.filter((a) => { const k = `${a.uid}|${a.start}`; return seen.has(k) ? false : seen.add(k); }).map((a) => {
     const blob = [a.location, a.body].join(" ");
-    const joinUrl = blob.match(LINK)?.[1] || "";
+    const joinUrl = (a.link && LINK.test(a.link) ? a.link : "") || blob.match(LINK)?.[1] || "";
     return {
       id: `outlook:${a.uid}:${a.start}`,
       subject: a.subject || "(no title)",
