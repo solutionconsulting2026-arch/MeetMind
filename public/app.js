@@ -683,6 +683,11 @@ async function renderTeam(flash = "") {
         <button class="btn" type="button" id="aiTest">Test</button>
         <button class="btn primary" type="submit">Save</button>
       </div>
+      <div class="ai-row">
+        <label class="field"><span>Deepgram API key (transcription) <a href="https://console.deepgram.com" target="_blank" rel="noopener">get one free</a>
+          <span class="pill ${ai.dgReady ? "ready" : "failed"}">${ai.dgReady ? "on" : "off"}</span></span>
+          <input id="dgKey" value="${esc(ai.dgKey)}" placeholder="Deepgram key" autocomplete="off" ${ai.dgFromEnv ? "disabled" : ""} /></label>
+      </div>
       <div class="muted" id="aiMsg">Free Groq tier: long meetings are summarised in parts, so notes can take a minute. Transcripts are sent to Groq for processing.</div>
     </form>` : ""}
     <form class="card team-new" id="newUser">
@@ -711,7 +716,7 @@ async function renderTeam(flash = "") {
   const fail = (e) => ($("#teamErr").textContent = e.message);
   if ($("#aiForm")) {
     const msg = (t) => ($("#aiMsg").textContent = t);
-    const save = () => api("/admin/ai", { method: "PUT", body: { key: $("#aiKey").value, model: $("#aiModel").value } });
+    const save = () => api("/admin/ai", { method: "PUT", body: { key: $("#aiKey").value, model: $("#aiModel").value, dgKey: $("#dgKey").value } });
     $("#aiForm").onsubmit = async (e) => {
       e.preventDefault();
       try { await save(); CONFIG = await api("/config"); renderTeam(`<div class="banner ok">AI notes saved${CONFIG.claude ? ` — using ${esc(CONFIG.model)}` : ""}. New meetings get notes automatically; press “Re-run” on older ones.</div>`); }

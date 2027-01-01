@@ -137,7 +137,7 @@ api.get("/config", wrap(async (_req, res) => {
   res.json({
     transcription: config.transcription.provider,
     transcriptionReady:
-      (config.transcription.provider === "deepgram" && Boolean(config.transcription.deepgramKey)) ||
+      (config.transcription.provider === "deepgram" && Boolean(await groq.deepgramKey())) ||
       (config.transcription.provider === "whisper-local" && Boolean(config.transcription.whisperModel)),
     claude: Boolean(ai),
     model: ai ? (ai.name === "groq" ? `Groq · ${ai.model}` : ai.model) : "",

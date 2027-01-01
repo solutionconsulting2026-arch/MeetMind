@@ -7,6 +7,8 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { config } from "./config.js";
+import { deepgramKey } from "./groq.js";
+
 
 const t = config.transcription;
 
@@ -21,8 +23,9 @@ function run(bin, args) {
 }
 
 async function deepgram(file) {
-  if (!t.deepgramKey)
-    throw new Error("DEEPGRAM_API_KEY is not set. Add it to .env (free key at console.deepgram.com), then click Re-run.");
+  const key = t.deepgramKey || (await deepgramKey());
+  if (!key)
+    throw new Error("No Deepgram key. An admin adds it under Team → AI notes (free key at console.deepgram.com), then click Re-run.");
   const qs = new URLSearchParams({
     model: t.deepgramModel,
     smart_format: "true",
@@ -36,7 +39,7 @@ async function deepgram(file) {
   const size = (await fsp.stat(file)).size;
   const res = await fetch(`https://api.deepgram.com/v1/listen?${qs}`, {
     method: "POST",
-    headers: { Authorization: `Token ${t.deepgramKey}`, "Content-Type": "audio/webm", "Content-Length": String(size) },
+    headers: { Authorization: `Token ${key}`, "Content-Type": "audio/webm", "Content-Length": String(size) },
     body: fs.createReadStream(file),
     duplex: "half",
   });
