@@ -31,9 +31,11 @@ export const config = {
     token: env.KB_ASK_TOKEN || "",
   },
 
-  // Storage: "local" | "vercel-blob" | "s3" (AWS S3, Cloudflare R2, MinIO, GCS interop...)
+  // Storage: "local" | "vercel-blob" | "s3" (AWS S3, Cloudflare R2, MinIO, GCS interop...) | "mysql"
   storage: {
-    driver: env.STORAGE_DRIVER || (env.BLOB_READ_WRITE_TOKEN || env.BLOB_STORE_ID ? "vercel-blob" : "local"),
+    driver: env.STORAGE_DRIVER || (env.BLOB_READ_WRITE_TOKEN || env.BLOB_STORE_ID ? "vercel-blob" : env.DATABASE_URL || env.DB_NAME ? "mysql" : "local"),
+    // mysql driver: where recordings are kept on disk (outside the app folder so redeploys keep them)
+    mediaDir: path.resolve(env.MEDIA_DIR || (env.HOME && !isServerless ? path.join(env.HOME, "meetmind-media") : "./data/media")),
     bucket: env.S3_BUCKET || "",
     region: env.S3_REGION || "auto",
     endpoint: env.S3_ENDPOINT || undefined,
