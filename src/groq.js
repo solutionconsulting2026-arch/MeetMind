@@ -14,17 +14,27 @@ export async function settings() {
     key: env.GROQ_API_KEY || s.groqKey || "",
     keyFromEnv: Boolean(env.GROQ_API_KEY),
     model: env.GROQ_MODEL || s.groqModel || PREFERRED[0],
+    dgKey: env.DEEPGRAM_API_KEY || s.deepgramKey || "",
+    dgFromEnv: Boolean(env.DEEPGRAM_API_KEY),
   };
+}
+// Deepgram key: DEEPGRAM_API_KEY, else the one saved under Team → AI notes.
+export async function deepgramKey() {
+  return (await settings()).dgKey;
 }
 const mask = (v) => (v ? `••••${v.slice(-4)}` : "");
 export async function publicSettings() {
   const s = await settings();
-  return { ready: Boolean(s.key), key: mask(s.key), keyFromEnv: s.keyFromEnv, model: s.model, models: PREFERRED };
+  return { ready: Boolean(s.key), key: mask(s.key), keyFromEnv: s.keyFromEnv, model: s.model, models: PREFERRED,
+    dgReady: Boolean(s.dgKey), dgKey: mask(s.dgKey), dgFromEnv: s.dgFromEnv };
 }
 export async function saveSettings(body) {
   const prev = (await storage.getJSON(FILE).catch(() => null)) || {};
   const k = String(body.key ?? "").trim();
+  const dg = body.dgKey === undefined ? "••••" : String(body.dgKey).trim();
   const next = {
+    ...prev,
+    deepgramKey: dg.startsWith("••••") ? prev.deepgramKey || "" : dg,
     groqKey: k.startsWith("••••") ? prev.groqKey || "" : k,
     groqModel: String(body.model || prev.groqModel || PREFERRED[0]).trim().slice(0, 100),
   };
