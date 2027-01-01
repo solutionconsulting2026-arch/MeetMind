@@ -17,6 +17,7 @@
     "@vercel/blob": "^2.9.0",
     "@vercel/functions": "^4.0.3",
     "express": "^5.3.0",
+    "mysql2": "^3.27.0",
     "zod": "^4.6.7"
   },
   "engines": {

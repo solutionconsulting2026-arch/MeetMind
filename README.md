@@ -61,6 +61,19 @@ docker build -t meetmind . && docker run -p 3000:3000 --env-file .env -v meetmin
 
 On Vercel, imported files are limited to 4.4 MB per upload. Live recordings are not affected, because they upload in small chunks.
 
+## Deploy on Hostinger (Node.js + MySQL)
+
+MeetMind runs as a Node.js website on any Hostinger Web or Cloud plan.
+
+1. Create a Node.js website. The entry file is `server.js` and the Node version is 22.
+2. Set up the website's MySQL database in hPanel, or with `hosting_databases_setup-website`. This writes `DB_HOST`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. MeetMind switches to the **mysql** storage driver by itself when they are present.
+3. Add these environment variables:
+   - `APP_PASSWORD`, `SESSION_SECRET` and `MCP_TOKEN`
+   - `PUBLIC_URL`, the site's https address
+   - `TRANSCRIBE_PROVIDER=deepgram` and `DEEPGRAM_API_KEY`
+
+All app data (users, meetings, transcripts, tasks, settings) goes into one table, `mm_docs`, which MeetMind creates on first start. Recordings are stored on disk under `MEDIA_DIR`, which defaults to `~/meetmind-media`. That folder is outside the app folder, so redeploys keep recordings.
+
 ## Recording
 
 1. **Start recording** → choose what to share:

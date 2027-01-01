@@ -294,10 +294,65 @@ class S3Storage {
   }
 }
 
+// MySQL (e.g. Hostinger): every JSON document (users, settings, meetings, tasks...) lives
+// in one table; recordings and other binary files stay on the server's disk under
+// MEDIA_DIR, outside the app folder, so redeploys keep them and the database stays small.
+// Connection: DATABASE_URL, or DB_HOST / DB_PORT / DB_NAME / DB_USER / DB_PASSWORD.
+class MySqlStorage {
+  async init() {
+    const mysql = (await import("mysql2/promise")).default;
+    const e = process.env;
+    const opts = e.DATABASE_URL
+      ? { uri: e.DATABASE_URL }
+      : { host: e.DB_HOST || "127.0.0.1", port: Number(e.DB_PORT || 3306), database: e.DB_NAME, user: e.DB_USER, password: e.DB_PASSWORD };
+    this.pool = mysql.createPool({ ...opts, connectionLimit: Number(e.DB_POOL || 5), charset: "utf8mb4", enableKeepAlive: true });
+    await this.pool.query(`CREATE TABLE IF NOT EXISTS mm_docs (
+      k VARCHAR(500) NOT NULL PRIMARY KEY,
+      v LONGTEXT NOT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`);
+    this.files = new LocalStorage(config.storage.mediaDir);
+    return this;
+  }
+  static like(prefix) { return `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`; }
+  async putJSON(key, obj) {
+    await this.pool.query("INSERT INTO mm_docs (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)", [key, JSON.stringify(obj)]);
+  }
+  async getJSON(key) {
+    const [rows] = await this.pool.query("SELECT v FROM mm_docs WHERE k = ?", [key]);
+    return rows.length ? JSON.parse(rows[0].v) : null;
+  }
+  putBuffer(key, buf) { return this.files.putBuffer(key, buf); }
+  putFile(key, localPath) { return this.files.putFile(key, localPath); }
+  async download(key, dest) {
+    if (key.endsWith(".json") && !(await this.files.localPath(key))) {
+      const doc = await this.getJSON(key);
+      if (doc) { await fsp.writeFile(dest, JSON.stringify(doc)); return dest; }
+    }
+    return this.files.download(key, dest);
+  }
+  localPath(key) { return this.files.localPath(key); }
+  async list(prefix) {
+    const [rows] = await this.pool.query("SELECT k FROM mm_docs WHERE k LIKE ? ORDER BY k", [MySqlStorage.like(prefix)]);
+    return [...new Set([...rows.map((r) => r.k), ...(await this.files.list(prefix))])].sort();
+  }
+  async remove(prefix) {
+    await this.pool.query("DELETE FROM mm_docs WHERE k = ? OR k LIKE ?", [prefix, MySqlStorage.like(prefix)]);
+    await this.files.remove(prefix);
+  }
+  async listSized(prefix) {
+    const [rows] = await this.pool.query("SELECT k, CHAR_LENGTH(v) AS n FROM mm_docs WHERE k LIKE ?", [MySqlStorage.like(prefix)]);
+    return [...rows.map((r) => ({ key: r.k, size: Number(r.n) })), ...(await this.files.listSized(prefix))];
+  }
+  readStream(key, start, end) { return this.files.readStream(key, start, end); }
+  sendMedia(key, req, res, contentType) { return this.files.sendMedia(key, req, res, contentType); }
+}
+
 const drivers = {
   local: () => new LocalStorage(path.join(config.dataDir, "store")),
   "vercel-blob": () => new VercelBlobStorage().init(),
   s3: () => new S3Storage().init(),
+  mysql: () => new MySqlStorage().init(),
 };
 if (!drivers[config.storage.driver]) throw new Error(`Unknown STORAGE_DRIVER "${config.storage.driver}"`);
 export const storage = await drivers[config.storage.driver]();
