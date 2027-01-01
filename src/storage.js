@@ -305,6 +305,9 @@ class MySqlStorage {
     const opts = e.DATABASE_URL
       ? { uri: e.DATABASE_URL }
       : { host: e.DB_HOST || "127.0.0.1", port: Number(e.DB_PORT || 3306), database: e.DB_NAME, user: e.DB_USER, password: e.DB_PASSWORD };
+    // Node may resolve "localhost" to ::1, which shared MySQL users are often not granted: use IPv4.
+    if (opts.host === "localhost") opts.host = "127.0.0.1";
+    if (opts.uri) opts.uri = opts.uri.replace(/@localhost([:/])/, "@127.0.0.1$1");
     this.pool = mysql.createPool({ ...opts, connectionLimit: Number(e.DB_POOL || 5), charset: "utf8mb4", enableKeepAlive: true });
     await this.pool.query(`CREATE TABLE IF NOT EXISTS mm_docs (
       k VARCHAR(500) NOT NULL PRIMARY KEY,
